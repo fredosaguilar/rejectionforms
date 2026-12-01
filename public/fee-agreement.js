@@ -444,8 +444,8 @@ window.buildFeeAgreementPDF = function(){
     var colW=(CW-30)/2, lx=M, rx=M+colW+30;
     var sc=sigData('s-fee-c'), sa=sigData('s-fee-a');
     var top=y;
-    if(sc){ try{ doc.addImage(sc,'PNG',lx,top-2,colW*0.8,38); }catch(e){} }
-    if(sa){ try{ doc.addImage(sa,'PNG',rx,top-2,colW*0.8,38); }catch(e){} }
+    if(sc){ try{ doc.addImage(sc,'PNG',lx,top-2,colW*0.8,38,undefined,'SLOW'); }catch(e){} }
+    if(sa){ try{ doc.addImage(sa,'PNG',rx,top-2,colW*0.8,38,undefined,'SLOW'); }catch(e){} }
     y=top+40;
     doc.setDrawColor(ink[0],ink[1],ink[2]); doc.setLineWidth(0.6); doc.line(lx,y,lx+colW,y); doc.line(rx,y,rx+colW,y);
     font('normal',7.5,muted); doc.text(clientLabel, lx, y+9); doc.text(producerLabel, rx, y+9); y+=24;
@@ -628,7 +628,10 @@ window.submitFeeAgreement = async function(mode){
         clientPrintName:gv('fee-client-print'), producerPrintName:gv('fee-producer-print'), signatureDate:gv('fee-sig-date'),
         agentName:gv('global-agent-name')
       },
-      signatureClient:sigData('s-fee-c'), signatureAgent:sigData('s-fee-a')
+      signatureClient:sigData('s-fee-c'), signatureAgent:sigData('s-fee-a'),
+      // The agreement exactly as drawn here, so Download PDF on the saved
+      // submission returns this document and not a second rendering of it.
+      pdfBase64:(function(){ try{ var u=doc.output('datauristring'); return u.slice(u.indexOf(',')+1)||null; }catch(e){ return null; } })()
     };
     var got = toEsign ? 'Added to the signature request' : 'PDF downloaded';
     try{

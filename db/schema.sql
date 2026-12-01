@@ -28,6 +28,16 @@ CREATE TABLE IF NOT EXISTS submissions (
   submitted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- The PDF exactly as the browser drew it when the form was saved.
+--
+-- The page builds the document it shows and sends for signature; the server
+-- used to redraw its own version from the stored fields with a different
+-- library, so Download PDF handed back a document that did not look like the
+-- one the client signed. Keeping the bytes means there is one document, not
+-- two renderings of one. Null on anything saved before this existed, which
+-- still falls back to the server's drawing.
+ALTER TABLE submissions ADD COLUMN IF NOT EXISTS pdf_bytes BYTEA;
+
 CREATE INDEX IF NOT EXISTS idx_submissions_agent ON submissions(agent_id);
 CREATE INDEX IF NOT EXISTS idx_submissions_fs_envelope ON submissions(fs_envelope_id);
 CREATE INDEX IF NOT EXISTS idx_submissions_form_type ON submissions(form_type);

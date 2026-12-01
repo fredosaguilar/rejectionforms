@@ -714,7 +714,7 @@ function downloadAuthPDF(mode){
     const cv2=document.createElement('canvas');cv2.width=cw2;cv2.height=ch2;
     cv2.getContext('2d').drawImage(cv,l-p,t-p,cw2,ch2,0,0,cw2,ch2);
     const sc=Math.min(72/cw2,44/ch2);
-    doc.addImage(cv2.toDataURL('image/png'),'PNG',M,y,cw2*sc,ch2*sc);
+    doc.addImage(cv2.toDataURL('image/png'),'PNG',M,y,cw2*sc,ch2*sc,undefined,'SLOW');
   }catch(e){}
 
   // Title
@@ -860,8 +860,8 @@ function downloadAuthPDF(mode){
   const sigC=document.getElementById('s-auth-c'), sigA=document.getElementById('s-auth-a');
 
   // Signature canvas images
-  if(hasInk(sigC)){try{doc.addImage(sigC.toDataURL('image/png'),'PNG',lx,y,sw2,50);}catch(e){}}
-  if(hasInk(sigA)){try{doc.addImage(sigA.toDataURL('image/png'),'PNG',rx,y,sw2,50);}catch(e){}}
+  if(hasInk(sigC)){try{doc.addImage(sigC.toDataURL('image/png'),'PNG',lx,y,sw2,50,undefined,'SLOW');}catch(e){}}
+  if(hasInk(sigA)){try{doc.addImage(sigA.toDataURL('image/png'),'PNG',rx,y,sw2,50,undefined,'SLOW');}catch(e){}}
   y+=54;
 
   // Signature line
@@ -913,7 +913,7 @@ function downloadAuthPDF(mode){
     // way every other form does.
     fetch('/api/forms/submit',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({formType:'third_party_auth',clientName:gvl('auth-name'),clientEmail:authEmail,
-        policyNumber:gvl('auth-policy'),
+        policyNumber:gvl('auth-policy'),pdfBase64:pdfBase64(doc),
         formData:{agentName:(document.getElementById('global-agent-name')||{}).value||''}})})
       .then(function(r){return r.json();})
       .then(function(d){ if(d&&d.success&&typeof loadHistory==='function') loadHistory(); })
@@ -922,6 +922,14 @@ function downloadAuthPDF(mode){
   }
   doc.save(authFile);
   showT('PDF downloaded!','success');
+}
+/* The document this page just drew, as base64, to be saved with the
+   submission. Download PDF then hands back this exact file rather than the
+   server's own redrawing of the same fields in a different library, which is
+   how the downloaded copy came to look unlike the one sent for signature. */
+function pdfBase64(doc){
+  try{ const s=doc.output('datauristring'); return s.slice(s.indexOf(',')+1)||null; }
+  catch(e){ return null; }
 }
 function collectCoverages(gridId){return Array.from(document.querySelectorAll('#'+gridId+' .cov-card')).map(card=>{const name=card.dataset.name||'';const off=card.querySelector('.tb.offered');const dec=card.querySelector('.tb.declined');const status=off?'offered':dec?'declined':'not_set';const inputs=card.querySelectorAll('.combo-input');return{name,status,recommended:inputs[0]?.value||'',selected:inputs[1]?.value||''};});}
 /* A coverage form, either downloaded as a PDF or handed straight to the
@@ -1222,8 +1230,8 @@ async function submitForm(formType,prefix,mode){
     const sigC=document.getElementById('s-'+prefix+'-c');
     const sigA=document.getElementById('s-'+prefix+'-a');
     const leftX=46;const rightX=316;const sigW=210;const sigH=48;
-    if(hasInk(sigC)){try{doc.addImage(sigC.toDataURL('image/png'),'PNG',leftX,y,sigW,sigH);}catch(e){}}
-    if(hasInk(sigA)){try{doc.addImage(sigA.toDataURL('image/png'),'PNG',rightX,y,sigW,sigH);}catch(e){}}
+    if(hasInk(sigC)){try{doc.addImage(sigC.toDataURL('image/png'),'PNG',leftX,y,sigW,sigH,undefined,'SLOW');}catch(e){}}
+    if(hasInk(sigA)){try{doc.addImage(sigA.toDataURL('image/png'),'PNG',rightX,y,sigW,sigH,undefined,'SLOW');}catch(e){}}
     y+=sigH+8;
     doc.setDrawColor(...navy);
     doc.line(leftX,y,leftX+sigW,y);doc.line(rightX,y,rightX+sigW,y);
@@ -1273,6 +1281,7 @@ async function submitForm(formType,prefix,mode){
     savePayload.signatureClient=hasInk(sigC)?sigC.toDataURL('image/png'):null;
     savePayload.signatureAgent=hasInk(sigA)?sigA.toDataURL('image/png'):null;
     savePayload.formData={...savePayload.formData,agentName:gv('global-agent-name')};
+    savePayload.pdfBase64=pdfBase64(doc);
     const got=toEsign?'Added to the signature request':'PDF downloaded';
     try{
       const saveResp=await fetch('/api/forms/submit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(savePayload)});
@@ -1323,7 +1332,9 @@ function drawLogo(doc,x,y,maxW,maxH){
   if(!lg) return 0;
   const sc=Math.min(maxW/lg.w,maxH/lg.h);
   const w=lg.w*sc,h=lg.h*sc;
-  try{ doc.addImage(lg.url,'PNG',x,y+(maxH-h)/2,w,h); }catch(e){ return 0; }
+  // Stored once under a name and deflated. It is the same image on every
+  // page, and uncompressed it is most of the file.
+  try{ doc.addImage(lg.url,'PNG',x,y+(maxH-h)/2,w,h,'cbi-logo','SLOW'); }catch(e){ return 0; }
   return w;
 }
 
