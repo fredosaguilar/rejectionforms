@@ -907,11 +907,13 @@ function downloadAuthPDF(mode){
     var authEmail=(document.getElementById('global-client-email')||{}).value||'';
     window.esignAttachPdf(new File([doc.output('blob')],authFile,{type:'application/pdf'}),
       {title:'Third Party Authorization'+(gvl('auth-name')?' — '+gvl('auth-name'):''),
-       clientName:gvl('auth-name'), clientEmail:authEmail, from:'auth'});
+       clientName:gvl('auth-name'), clientEmail:authEmail,
+       insuredName:gvl('auth-name'), policyNumber:gvl('auth-policy'), from:'auth'});
     // Sending it for signature makes it a record, so it joins the history the
     // way every other form does.
     fetch('/api/forms/submit',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({formType:'third_party_auth',clientName:gvl('auth-name'),clientEmail:authEmail,
+        policyNumber:gvl('auth-policy'),
         formData:{agentName:(document.getElementById('global-agent-name')||{}).value||''}})})
       .then(function(r){return r.json();})
       .then(function(d){ if(d&&d.success&&typeof loadHistory==='function') loadHistory(); })
@@ -1259,7 +1261,12 @@ async function submitForm(formType,prefix,mode){
       window.esignAttachPdf(new File([doc.output('blob')],fileName,{type:'application/pdf'}),
         {title:label+(clientName&&clientName!=='form'?' — '+clientName:''),
          clientName:clientName==='form'?'':clientName,
-         clientEmail:gv('global-client-email'), from:prefix});
+         clientEmail:gv('global-client-email'),
+         // The same two values the saved record is filed under, so the signed
+         // PDF and the submission agree on who and which policy.
+         insuredName:savePayload.clientName||(clientName==='form'?'':clientName),
+         policyNumber:savePayload.policyNumber||'',
+         from:prefix});
     } else {
       doc.save(fileName);
     }

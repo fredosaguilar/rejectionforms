@@ -1874,6 +1874,11 @@ async function loadList(){
   }
 }
 
+function fillIfBlank(id, value){
+  var el = document.getElementById(id);
+  if(el && !el.value.trim() && value) el.value = String(value).trim();
+}
+
 /* ---- a form filled elsewhere on this page, handed straight to a request ----
    The coverage forms and the fee agreement build their PDF in the browser.
    Rather than make the agent download one and then choose it back, they pass
@@ -1889,6 +1894,14 @@ window.esignAttachPdf = function(file, meta){
   // better to the person being asked to sign than "EO-auto_cov-MARIA-...".
   var title = document.getElementById('es-title');
   if(!title.value.trim() && meta.title) title.value = meta.title;
+
+  // The form knows who it was filled in for and which policy it concerns, and
+  // those are what the signed PDF is filed under. Typing them a second time
+  // here is how they end up spelled two different ways. Only filled when the
+  // box is empty, so a correction made on this screen stands, and so the
+  // second form of a sitting cannot overwrite the first form's answer.
+  fillIfBlank('es-insured', meta.insuredName);
+  fillIfBlank('es-policy',  meta.policyNumber);
 
   var before = files.length;
   addFiles([file]);

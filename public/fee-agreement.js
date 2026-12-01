@@ -600,6 +600,10 @@ window.submitFeeAgreement = async function(mode){
         title: 'Broker Fee Agreement' + (gv('fee-client') ? ' — ' + gv('fee-client') : ''),
         clientName: gv('fee-client'),
         clientEmail: gv('global-client-email'),
+        // The policy this fee is being charged on, off the transaction
+        // disclosure, so the signed agreement files beside that policy.
+        insuredName: gv('fee-client'),
+        policyNumber: gv('fee-policy'),
         from: 'fee',
       });
     } else {
