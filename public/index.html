@@ -504,7 +504,7 @@ textarea{resize:vertical;min-height:60px;line-height:1.5}
       <input class="hist-search" id="hist-search" type="text" placeholder="Search client, policy…" oninput="loadHistory()">
     </div>
     <table class="hist-table">
-      <thead><tr><th>#</th><th>Form</th><th>Client</th><th>Policy #</th><th>Agent</th><th>Date</th><th>PDF</th></tr></thead>
+      <thead><tr><th>#</th><th>Form</th><th>Client</th><th>Policy #</th><th>Agent</th><th>Date</th><th>Actions</th></tr></thead>
       <tbody id="hist-body"><tr><td colspan="7" style="color:var(--hint);padding:14px 10px">Loading…</td></tr></tbody>
     </table>
   </div>
@@ -1352,17 +1352,64 @@ async function loadHistory(){
     const rows=await r.json();
     const tbody=document.getElementById('hist-body');
     const FL={third_party_auth:'Third Party Auth',fee_agreement:'Broker Fee Agreement',vehicle_removal:'Vehicle Removal E&O',auto_cov:'Auto Coverage',home_cov:'Home Coverage',trucking_cov:'Trucking Coverage',contractor_cov:'Contractor Coverage'};
+    const PANEL={third_party_auth:'auth',fee_agreement:'fee',auto_cov:'auto',home_cov:'home',trucking_cov:'truck',contractor_cov:'cont'};
     if(!rows.length){tbody.innerHTML='<tr><td colspan="7" style="color:var(--hint);padding:14px 10px">No submissions yet</td></tr>';return;}
     tbody.innerHTML=rows.map(s=>'<tr><td style="color:var(--muted)">#'+s.id+'</td><td>'+esc(FL[s.form_type]||s.form_type)+'</td><td style="font-weight:500">'+esc(s.client_name||'--')+'</td><td>'+esc(s.policy_number||'--')+'</td><td>'+esc(s.agent_name||'--')+'</td><td>'+new Date(s.submitted_at).toLocaleDateString()+'</td>'+
       '<td><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">'+
         '<a class="dl-link" href="/api/forms/'+s.id+'/pdf">Download PDF</a>'+
+        '<button type="button" class="dl-link" data-esign="'+s.id+'"'+
+          ' data-type="'+esc(s.form_type)+'"'+
+          ' data-panel="'+esc(PANEL[s.form_type]||'')+'"'+
+          ' data-label="'+esc((FL[s.form_type]||s.form_type)+(s.client_name?' \u2014 '+s.client_name:''))+'"'+
+          ' data-client="'+esc(s.client_name||'')+'"'+
+          ' data-email="'+esc(s.client_email||'')+'"'+
+          ' data-policy="'+esc(s.policy_number||'')+'"'+
+          ' title="Rebuild this saved form and add it to a signature request">Send for e-signature</button>'+
         '<button type="button" class="dl-link danger" data-del="'+s.id+'" data-what="'+esc((FL[s.form_type]||s.form_type)+' for '+(s.client_name||'no client named'))+'">Delete</button>'+
       '</div></td></tr>').join('');
     tbody.querySelectorAll('[data-del]').forEach(b=>b.addEventListener('click',deleteSubmission));
+    tbody.querySelectorAll('[data-esign]').forEach(b=>b.addEventListener('click',esignSubmission));
   }catch(e){
     // Silence here used to mean a broken list looked like an empty one.
     const tbody=document.getElementById('hist-body');
     if(tbody)tbody.innerHTML='<tr><td colspan="7" style="color:#a32219;padding:14px 10px">Could not load submissions: '+esc(e.message)+'</td></tr>';
+  }
+}
+
+/* Sends a saved submission for signature.
+ *
+ * The PDF is rebuilt on the server from the stored submission rather than
+ * from whatever is currently on screen, so what goes out for signature is the
+ * form as it was saved and not the form as it is half-filled now. The client
+ * and the policy come off the same row the table is showing, which is the row
+ * the submission is filed under, so the signature request and the record agree
+ * without anybody retyping either.
+ *
+ * It joins whatever is already on the request, the same as a form handed over
+ * from the panels above, so an older form and a new one can go out together
+ * under one signature. */
+async function esignSubmission(e){
+  e.preventDefault();
+  const btn=this,id=btn.dataset.esign;
+  if(typeof window.esignAttachPdf!=='function'){showT('The signature workspace has not loaded yet','error');return;}
+  btn.disabled=true;const was=btn.textContent;btn.textContent='Preparing…';
+  try{
+    const r=await fetch('/api/forms/'+id+'/pdf');
+    if(!r.ok)throw new Error('That form could not be rebuilt ('+r.status+')');
+    const blob=await r.blob();
+    if(!blob.size)throw new Error('That form came back empty');
+    const meta={title:btn.dataset.label||'',
+      clientName:btn.dataset.client||'',clientEmail:btn.dataset.email||'',
+      insuredName:btn.dataset.client||'',policyNumber:btn.dataset.policy||''};
+    if(btn.dataset.panel)meta.from=btn.dataset.panel;
+    window.esignAttachPdf(new File([blob],'EO-'+id+'-'+(btn.dataset.type||'form')+'.pdf',{type:'application/pdf'}),meta);
+    // Unlike a form handed over from a panel, there is no next form to fill
+    // here, so this goes where the work continues.
+    ST('esign');
+  }catch(err){
+    showT(err.message,'error');
+  }finally{
+    btn.disabled=false;btn.textContent=was;
   }
 }
 
