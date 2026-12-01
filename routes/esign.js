@@ -311,8 +311,16 @@ function pdfFileName(env, opts) {
   const insured = clean(e.insured_name, 48);
   const policy  = clean(e.policy_number, 32);
   let   title   = clean(e.title, 60);
-  // No point saying the client's name twice when the title is just their name.
-  if (title && insured && title.toLowerCase() === insured.toLowerCase()) title = '';
+  // No point saying the client's name twice. A form handed over from the rest
+  // of the portal titles itself "Broker Fee Agreement - GUADALUPE AYALA", and
+  // the name is already the first thing in the file name, so it comes out of
+  // the title rather than being repeated in the middle of it.
+  if (title && insured) {
+    const esc = insured.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    title = title.replace(new RegExp('-?' + esc + '-?', 'ig'), '-')
+                 .replace(/-{2,}/g, '-')
+                 .replace(/^[-.]+|[-.]+$/g, '');
+  }
 
   const base = [insured, policy, title].filter(Boolean).join('-')
       .slice(0, 90).replace(/[-.]+$/, '')
