@@ -323,6 +323,15 @@ app.listen(PORT, async () => {
       ALTER TABLE submissions DROP COLUMN IF EXISTS az_synced_at;
     `);
     const fs = require('fs');
+    /* The base schema runs here too, and first, because the others build on
+       it: esign.sql references agents, and submissions lives here.
+       It used not to, which meant a column added to submissions never reached
+       a running database, and every form save failed on an INSERT naming a
+       column that was not there. Every statement in it is written to be run
+       again — CREATE TABLE IF NOT EXISTS, ADD COLUMN IF NOT EXISTS, and a
+       seed row with ON CONFLICT DO NOTHING — so booting applies whatever is
+       missing and leaves the rest alone. */
+    await db.query(fs.readFileSync(path.join(__dirname, 'db', 'schema.sql'), 'utf8'));
     await db.query(fs.readFileSync(path.join(__dirname, 'db', 'esign.sql'), 'utf8'));
     await db.query(fs.readFileSync(path.join(__dirname, 'db', 'payments.sql'), 'utf8'));
     await db.query(`
