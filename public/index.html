@@ -908,7 +908,7 @@ function downloadAuthPDF(mode){
     window.esignAttachPdf(new File([doc.output('blob')],authFile,{type:'application/pdf'}),
       {title:'Third Party Authorization'+(gvl('auth-name')?' — '+gvl('auth-name'):''),
        clientName:gvl('auth-name'), clientEmail:authEmail,
-       insuredName:gvl('auth-name'), policyNumber:gvl('auth-policy'), from:'auth'});
+       insuredName:gvl('auth-name'), policyNumber:gvl('auth-policy'), kind:'auth', from:'auth'});
     // Sending it for signature makes it a record, so it joins the history the
     // way every other form does.
     fetch('/api/forms/submit',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -941,6 +941,12 @@ async function submitForm(formType,prefix,mode){
   const wasLabel=btn.textContent;
   btn.disabled=true;btn.textContent='Generating PDF…';
   const gv=id=>(document.getElementById(id)||{}).value||'';
+  /* The kind of policy each form is about. Shared with the fee agreement,
+     which fills its Line of business from the same map, and used to name a
+     signature request after the client and the policy. */
+  window.POLICY_TYPE_BY_FORM={auto_cov:'Personal auto',home_cov:'Homeowners',
+    trucking_cov:'Commercial auto',contractor_cov:'Commercial general liability',
+    vehicle_removal:'Commercial auto'};
   const FORM_LABELS2={third_party_auth:'Third Party Authorization',fee_agreement:'Broker Fee Agreement',vehicle_removal:'Vehicle Removal E&O Acknowledgment',auto_cov:'Auto Coverage Recommendation',home_cov:'Homeowners Coverage Recommendation',trucking_cov:'Trucking Coverage Recommendation',contractor_cov:'Contractor Coverage Recommendation'};
   try{
     const {jsPDF}=window.jspdf;
@@ -1274,6 +1280,10 @@ async function submitForm(formType,prefix,mode){
          // PDF and the submission agree on who and which policy.
          insuredName:savePayload.clientName||(clientName==='form'?'':clientName),
          policyNumber:savePayload.policyNumber||'',
+         // What kind of policy this is, so the signature request can name
+         // itself after the client and the policy rather than after the form.
+         policyType:(window.POLICY_TYPE_BY_FORM||{})[formType]||'',
+         kind:'coverage',
          from:prefix});
     } else {
       doc.save(fileName);

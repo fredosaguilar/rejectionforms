@@ -293,7 +293,9 @@ renderProcessingFee();
    Policy upload autofill. index.html hands us the fields Claude extracted from
    the uploaded PDF; we fill the agreement from them.
    -------------------------------------------------------------------------- */
-var LOB_BY_FORM = {
+/* Defined once by the forms page, which is where the forms are. Kept here as
+   a fallback for the case where this script is loaded on its own. */
+var LOB_BY_FORM = window.POLICY_TYPE_BY_FORM || {
   auto_cov:       'Personal auto',
   home_cov:       'Homeowners',
   trucking_cov:   'Commercial auto',
@@ -604,6 +606,8 @@ window.submitFeeAgreement = async function(mode){
         // disclosure, so the signed agreement files beside that policy.
         insuredName: gv('fee-client'),
         policyNumber: gv('fee-policy'),
+        policyType: gv('fee-lob'),
+        kind: 'fee',
         from: 'fee',
       });
     } else {

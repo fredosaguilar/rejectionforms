@@ -156,9 +156,26 @@ var html =
       '<div class="fld"><div class="lbl">Policy number <span style="color:var(--muted);font-weight:400">(optional)</span></div>' +
         '<input type="text" id="es-policy" placeholder="e.g. 00370246-1"></div>' +
     '</div>' +
+    '<div class="es-grid" style="margin-top:10px">' +
+      '<div class="fld"><div class="lbl">State the policy is written in</div>' +
+        '<input type="text" id="es-state" value="WA" maxlength="2" style="text-transform:uppercase;max-width:90px">' +
+        '<div style="font-size:11.5px;color:var(--muted);margin-top:5px">' +
+          'A Washington policy sent for signature has to go out with a signed broker fee agreement.' +
+        '</div></div>' +
+    '</div>' +
     '<div style="font-size:11.5px;color:var(--muted);margin-top:6px">' +
       'These name the signed PDF when it is downloaded or emailed, so a folder of signed documents ' +
       'can be searched by client and by policy. Left blank, the document title is used.' +
+    '</div>' +
+    '<div id="es-fee-required" hidden style="margin-top:12px;background:#fdf4e3;border:1px solid #e3c98a;border-radius:8px;padding:10px 12px;font-size:12.5px;color:#7a5410">' +
+      '<strong>A Washington policy needs its broker fee agreement.</strong><br>' +
+      'This request carries a coverage form for a WA policy and no fee agreement. ' +
+      'Build one on the Fee Agreement tab and save it for signature, and it joins this request.' +
+      '<label style="display:flex;gap:9px;align-items:flex-start;margin-top:10px;cursor:pointer">' +
+        '<input type="checkbox" id="es-fee-waived" style="margin-top:2px;width:18px;height:18px;flex-shrink:0">' +
+        '<span>The client has already signed a fee agreement for this policy. ' +
+        '<span style="color:#9a7a3a">Recorded on this request.</span></span>' +
+      '</label>' +
     '</div>' +
     '<div class="fld" style="margin-top:10px;max-width:320px"><div class="lbl">Signing language / Idioma de firma</div>' +
       '<select id="es-lang" style="width:100%;padding:7px 9px;font-size:13px;border:1px solid var(--border2);border-radius:var(--radius);font-family:inherit;background:#fff">' +
@@ -1167,7 +1184,8 @@ async function saveDraftAndExit(btn){
       var r = await fetch('/api/esign/envelopes/' + resumeId + '/draft', {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(Object.assign({ title: title, recipients: JSON.stringify(list),
-          fields: JSON.stringify(fields), signAtOnce: signAtOnce() }, esFiling())),
+          fields: JSON.stringify(fields), signAtOnce: signAtOnce(),
+          policyState: policyState(), feeAgreementWaived: feeAgreementWaived() }, esFiling())),
       });
       var d = await r.json();
       if(!r.ok || !d.success) throw new Error(d.error || 'Could not save');
@@ -1177,6 +1195,9 @@ async function saveDraftAndExit(btn){
       files.forEach(function(f){ fd.append('document', f); });
       fd.append('title', title);
       fd.append('signAtOnce', signAtOnce() ? '1' : '');
+      fd.append('policyState', policyState());
+      fd.append('formKinds', Object.keys(attachedKinds).join(','));
+      fd.append('feeAgreementWaived', feeAgreementWaived() ? '1' : '');
       fd.append('insuredName', esFiling().insuredName);
       fd.append('policyNumber', esFiling().policyNumber);
       fd.append('recipients', JSON.stringify(list));
@@ -1246,6 +1267,32 @@ document.addEventListener('keydown', function(e){
 // it has to redraw.
 document.addEventListener('change', function(e){
   if(e.target && e.target.id === 'es-atonce'){ refreshReview(); refreshReady(); }
+});
+
+/* Washington requires the broker fee to be disclosed and agreed in writing
+   before it is charged, so a WA policy going out for signature should not go
+   without its fee agreement. The check only fires on what the portal knows it
+   attached: a PDF chosen from disk could be anything, and blocking a send over
+   a document we cannot identify would be worse than not checking.
+   A fee agreement signed earlier is a real case, so there is a way to say so,
+   and saying so is recorded on the request. */
+function policyState(){
+  var el = document.getElementById('es-state');
+  return ((el && el.value) || '').trim().toUpperCase();
+}
+function feeAgreementRequired(){
+  return policyState() === 'WA' && !!attachedKinds.coverage && !attachedKinds.fee;
+}
+function feeAgreementWaived(){
+  var cb = document.getElementById('es-fee-waived');
+  return !!(cb && cb.checked);
+}
+function refreshFeeRule(){
+  var box = document.getElementById('es-fee-required');
+  if(box) box.hidden = !feeAgreementRequired();
+}
+document.addEventListener('input', function(e){
+  if(e.target && e.target.id === 'es-state') refreshFeeRule();
 });
 
 /* Whether the recipients may sign in any order. Only ever on with more than
@@ -1397,6 +1444,14 @@ document.getElementById('es-send').addEventListener('click', async function(){
   if(list.length !== rcpts.querySelectorAll('.es-rcpt').length){ showT('Every recipient needs a name, email, and mobile number','error'); goEsStep(2); return; }
   var missing = missingSignatureRecipients();
   if(missing.length){ showT('Add a signature field for ' + missing.join(', '), 'error'); goEsStep(3); return; }
+  if(feeAgreementRequired() && !feeAgreementWaived()){
+    refreshFeeRule();
+    showT('A Washington policy needs its broker fee agreement on the same request','error');
+    goEsStep(1);
+    var box = document.getElementById('es-fee-required');
+    if(box) box.scrollIntoView({ behavior:'smooth', block:'center' });
+    return;
+  }
 
   btn.disabled = true; btn.textContent = 'Uploading…';
   try {
@@ -1404,6 +1459,9 @@ document.getElementById('es-send').addEventListener('click', async function(){
     files.forEach(function(f){ fd.append('document', f); });
     fd.append('title', title);
     fd.append('signAtOnce', signAtOnce() ? '1' : '');
+    fd.append('policyState', policyState());
+    fd.append('formKinds', Object.keys(attachedKinds).join(','));
+    fd.append('feeAgreementWaived', feeAgreementWaived() ? '1' : '');
     fd.append('insuredName', esFiling().insuredName);
     fd.append('policyNumber', esFiling().policyNumber);
     fd.append('recipients', JSON.stringify(list));
@@ -1435,6 +1493,12 @@ document.getElementById('es-send').addEventListener('click', async function(){
 function resetForm(){
   if(files.length) try { localStorage.removeItem(localFieldKey()); } catch(_) {}
   resumeId = null;
+  attachedKinds = {};
+  var waived = document.getElementById('es-fee-waived');
+  if(waived) waived.checked = false;
+  var stateEl = document.getElementById('es-state');
+  if(stateEl) stateEl.value = 'WA';
+  refreshFeeRule();
   files = []; docs = []; input.value = '';
   var note = document.getElementById('es-fromforms');
   if(note) note.hidden = true;
@@ -1489,6 +1553,7 @@ async function continueDraft(id){
     files = [f];
     document.getElementById('es-title').value = d.envelope.title || '';
     document.getElementById('es-atonce').checked = d.envelope.signing_order === 'parallel';
+    if(d.envelope.policy_state) document.getElementById('es-state').value = d.envelope.policy_state;
     document.getElementById('es-insured').value = d.envelope.insured_name || '';
     document.getElementById('es-policy').value = d.envelope.policy_number || '';
     renderFiles();
@@ -1533,6 +1598,7 @@ var EVENT_WORDS = {
   recipients_changed: 'Recipients changed', draft_saved: 'Saved as a draft',
   agency_copy_sent: 'Copy sent to the agency',
   send_failed: 'Delivery failed',
+  fee_agreement_waived: 'Sent without a fee agreement — one already signed',
 };
 /* "email and text", the way someone would say it. Matches the certificate. */
 function channelWords(channels){
@@ -1914,14 +1980,33 @@ function fillIfBlank(id, value){
    filled in one sitting go out as a single document for one signature.
    -------------------------------------------------------------------------- */
 var cameFrom = 'auto';           // the form panel the last attachment came from
+/* Which kinds of portal form are on this request. Only forms handed over from
+   elsewhere in the portal are in here: a PDF chosen from disk could be
+   anything, and guessing would be worse than not knowing. */
+var attachedKinds = {};
 window.esignAttachPdf = function(file, meta){
   meta = meta || {};
   if(meta.from) cameFrom = meta.from;
   // Named before the file lands, because an untitled request otherwise takes
   // the file name, and "Auto Coverage Recommendation — Maria Hernandez" reads
   // better to the person being asked to sign than "EO-auto_cov-MARIA-...".
+  if(meta.kind) attachedKinds[meta.kind] = true;
+
+  /* A request carrying an E&O form or a fee agreement names itself after the
+     client and the policy: "ANTONIO CARDENAS GOMEZ — Personal auto". The form
+     it was built from is the least useful part of that name, since the whole
+     point of a request is that several forms travel in one, and a folder of
+     requests all called "Auto Coverage Recommendation" tells nobody which
+     client they belong to. Falls back to the form's own title where either
+     part is missing, and never overwrites a title already typed. */
   var title = document.getElementById('es-title');
-  if(!title.value.trim() && meta.title) title.value = meta.title;
+  var byPolicy = (meta.insuredName && meta.policyType)
+    ? meta.insuredName.trim() + ' \u2014 ' + meta.policyType.trim()
+    : '';
+  if(!title.value.trim()){
+    if(byPolicy && (meta.kind === 'coverage' || meta.kind === 'fee')) title.value = byPolicy;
+    else if(meta.title) title.value = meta.title;
+  }
 
   // The form knows who it was filled in for and which policy it concerns, and
   // those are what the signed PDF is filed under. Typing them a second time
@@ -1947,6 +2032,7 @@ window.esignAttachPdf = function(file, meta){
   }
 
   refreshWho();
+  refreshFeeRule();
   var note = document.getElementById('es-fromforms');
   if(note) note.hidden = false;
   closePlacer();            // the request has changed; the editor reopens at step 3

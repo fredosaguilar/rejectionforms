@@ -48,6 +48,13 @@ ALTER TABLE envelope_recipients ADD COLUMN IF NOT EXISTS signature_mode TEXT;
 -- signer waits for the one above them.
 ALTER TABLE envelopes ADD COLUMN IF NOT EXISTS signing_order TEXT;
 
+-- The state the policy is written in, and which portal forms the request was
+-- built from. Washington requires the broker fee to be agreed in writing
+-- before it is charged, so a WA policy is not sent for signature without its
+-- fee agreement; these two are what that check reads.
+ALTER TABLE envelopes ADD COLUMN IF NOT EXISTS policy_state TEXT;
+ALTER TABLE envelopes ADD COLUMN IF NOT EXISTS form_kinds   TEXT;
+
 ALTER TABLE envelopes ADD COLUMN IF NOT EXISTS insured_name  TEXT;
 ALTER TABLE envelopes ADD COLUMN IF NOT EXISTS policy_number TEXT;
 
