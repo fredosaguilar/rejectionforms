@@ -154,11 +154,85 @@ router.get('/unsaved', requireAuth, async (req, res) => {
   }
 });
 
+/* Puts the missing submissions back.
+ *
+ * The signature request kept the document, who it was for and which policy it
+ * was about, so most of the record survives and can be written down now. What
+ * does not survive is the structured form data: the coverages chosen, the
+ * acknowledgments ticked. That only ever existed in the save that failed, and
+ * nothing here can invent it.
+ *
+ * So a rebuilt row says it is one. It carries the envelope it came from, so
+ * anyone reading the record later can see where it came from and why it is
+ * thinner than its neighbours, rather than finding a submission that looks
+ * original and is missing half its contents.
+ *
+ * Adding only. Nothing is overwritten, and a row already rebuilt is skipped,
+ * so running it twice does nothing the second time.
+ */
+router.post('/rebuild-unsaved', requireAuth, async (req, res) => {
+  const from = req.body.from || '2026-12-01T22:30:00Z';
+  const to   = req.body.to   || '2026-12-18T20:00:00Z';
+  try {
+    const { rows } = await db.query(
+      `SELECT e.id, e.public_id, e.title, e.agent_id, e.agent_name, e.created_at,
+              e.file_name, e.file_bytes, e.insured_name, e.policy_number,
+              ${KIND_FROM_FILE} AS form_type
+         FROM envelopes e
+        WHERE e.created_at >= $1 AND e.created_at < $2
+          AND ${FORM_FILE}
+          AND NOT EXISTS (
+            SELECT 1 FROM submissions s
+             WHERE s.form_data->>'rebuiltFromEnvelope' = e.public_id)
+          AND NOT EXISTS (
+            SELECT 1 FROM submissions s
+             WHERE s.submitted_at BETWEEN e.created_at - INTERVAL '20 minutes'
+                                      AND e.created_at + INTERVAL '20 minutes'
+               AND (
+                 (e.insured_name IS NOT NULL AND s.client_name IS NOT NULL
+                   AND upper(btrim(s.client_name)) = upper(btrim(e.insured_name)))
+                 OR (e.insured_name IS NULL)
+               ))
+        ORDER BY e.created_at`, [from, to]);
+
+    const made = [];
+    for (const e of rows) {
+      const payload = {
+        clientName: e.insured_name || null,
+        policyNumber: e.policy_number || null,
+        coverages: [],
+        agentName: e.agent_name || null,
+        rebuiltFromEnvelope: e.public_id,
+        rebuiltAt: new Date().toISOString(),
+        rebuiltBy: req.session.agentName || null,
+        note: 'Rebuilt from the signature request after a failed save. The document '
+            + 'is the one that was sent; the form fields behind it were not recorded.',
+      };
+      const { rows: ins } = await db.query(
+        `INSERT INTO submissions
+           (form_type, agent_id, agent_name, client_name, policy_number,
+            form_data, pdf_bytes, submitted_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+        [e.form_type === 'unknown' ? 'auto_cov' : e.form_type, e.agent_id, e.agent_name,
+         e.insured_name, e.policy_number, payload, e.file_bytes, e.created_at]);
+      made.push({ submissionId: ins[0].id, fromEnvelope: e.public_id,
+                  client: e.insured_name, formType: e.form_type, at: e.created_at });
+    }
+    res.json({ success: true, rebuilt: made.length, records: made });
+  } catch (err) {
+    console.error('rebuild unsaved:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 router.get('/history', requireAuth, async (req, res) => {
   const limit = Math.min(parseInt(req.query.limit) || 50, 200);
   const offset = parseInt(req.query.offset) || 0;
   const search = req.query.search || '';
-  const queryText = "SELECT id, form_type, agent_name, client_name, client_email, policy_number, carrier, submitted_at FROM submissions WHERE ($3 = '' OR client_name ILIKE $3 OR policy_number ILIKE $3 OR agent_name ILIKE $3) ORDER BY submitted_at DESC LIMIT $1 OFFSET $2";
+  // A rebuilt row is flagged so the list can say so. A record that looks
+  // original and is missing half its contents is worse than one that explains
+  // itself.
+  const queryText = "SELECT id, form_type, agent_name, client_name, client_email, policy_number, carrier, submitted_at, (form_data->>'rebuiltFromEnvelope') IS NOT NULL AS rebuilt FROM submissions WHERE ($3 = '' OR client_name ILIKE $3 OR policy_number ILIKE $3 OR agent_name ILIKE $3) ORDER BY submitted_at DESC LIMIT $1 OFFSET $2";
   const queryParams = [limit, offset, search ? '%' + search + '%' : ''];
   const { rows } = await db.query(queryText, queryParams);
   res.json(rows);
