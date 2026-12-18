@@ -1379,7 +1379,8 @@ async function loadHistory(){
     const FL={third_party_auth:'Third Party Auth',fee_agreement:'Broker Fee Agreement',vehicle_removal:'Vehicle Removal E&O',auto_cov:'Auto Coverage',home_cov:'Home Coverage',trucking_cov:'Trucking Coverage',contractor_cov:'Contractor Coverage'};
     const PANEL={third_party_auth:'auth',fee_agreement:'fee',auto_cov:'auto',home_cov:'home',trucking_cov:'truck',contractor_cov:'cont'};
     if(!rows.length){tbody.innerHTML='<tr><td colspan="7" style="color:var(--hint);padding:14px 10px">No submissions yet</td></tr>';return;}
-    tbody.innerHTML=rows.map(s=>'<tr><td style="color:var(--muted)">#'+s.id+'</td><td>'+esc(FL[s.form_type]||s.form_type)+'</td><td style="font-weight:500">'+esc(s.client_name||'--')+'</td><td>'+esc(s.policy_number||'--')+'</td><td>'+esc(s.agent_name||'--')+'</td><td>'+new Date(s.submitted_at).toLocaleDateString()+'</td>'+
+    tbody.innerHTML=rows.map(s=>'<tr><td style="color:var(--muted)">#'+s.id+'</td><td>'+esc(FL[s.form_type]||s.form_type)+
+      (s.rebuilt?' <span title="Rebuilt from the signature request after a failed save. The document is the one that was sent; the form fields behind it were not recorded." style="font-size:10px;background:#fdf4e3;border:1px solid #e3c98a;color:#7a5410;border-radius:4px;padding:1px 5px;white-space:nowrap">rebuilt</span>':'')+'</td><td style="font-weight:500">'+esc(s.client_name||'--')+'</td><td>'+esc(s.policy_number||'--')+'</td><td>'+esc(s.agent_name||'--')+'</td><td>'+new Date(s.submitted_at).toLocaleDateString()+'</td>'+
       '<td><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">'+
         '<a class="dl-link" href="/api/forms/'+s.id+'/pdf">Download PDF</a>'+
         '<button type="button" class="dl-link" data-esign="'+s.id+'"'+
@@ -1431,9 +1432,35 @@ async function checkUnsavedForms(){
           ' · '+new Date(m.created_at).toLocaleDateString()+
           ' · sent by '+esc(m.agent_name||'—')+'</li>').join('')+
       '</ul>'+
-      '<div style="margin-top:8px;color:#9a7a3a">'+esc(d.note)+'</div>';
+      '<div style="margin-top:8px;color:#9a7a3a">'+esc(d.note)+'</div>'+
+      '<button type="button" id="hist-rebuild" class="btn btn-sec" style="margin-top:10px">' +
+        'Rebuild these ' + d.missing.length + ' record' + (d.missing.length===1?'':'s') + '</button>';
+    const rb=document.getElementById('hist-rebuild');
+    if(rb) rb.addEventListener('click',rebuildUnsavedForms);
     box.hidden=false;
   }catch(e){ /* a reconciliation note is not worth breaking the page over */ }
+}
+
+/* Puts the missing records back, from the signature requests that still hold
+   the documents. Adds only, and a record already rebuilt is skipped, so
+   pressing it twice does nothing the second time. */
+async function rebuildUnsavedForms(){
+  const btn=this;
+  if(!confirm('Rebuild the missing records from their signature requests?\n\n'+
+     'Each one gets the document that was sent, the client and the policy. The form '+
+     'fields behind it were never recorded and cannot be recovered, so each rebuilt '+
+     'row is marked as one.')) return;
+  const was=btn.textContent; btn.disabled=true; btn.textContent='Rebuilding…';
+  try{
+    const r=await fetch('/api/forms/rebuild-unsaved',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    const d=await r.json();
+    if(!r.ok||!d.success) throw new Error(d.error||'unknown error');
+    showT(d.rebuilt?('Rebuilt '+d.rebuilt+' record'+(d.rebuilt===1?'':'s')):'Nothing left to rebuild','success');
+    loadHistory();
+  }catch(e){
+    showT('Could not rebuild: '+e.message,'error');
+    btn.disabled=false; btn.textContent=was;
+  }
 }
 
 /* Sends a saved submission for signature.
