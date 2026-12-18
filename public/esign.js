@@ -1984,6 +1984,10 @@ var cameFrom = 'auto';           // the form panel the last attachment came from
    elsewhere in the portal are in here: a PDF chosen from disk could be
    anything, and guessing would be worse than not knowing. */
 var attachedKinds = {};
+/* What a signature request is called at the end of its name. The request is
+   the packet that goes with an application, not any one form in it, so every
+   request built from the portal's forms is named the same way. */
+var REQUEST_SUFFIX = 'Application';
 window.esignAttachPdf = function(file, meta){
   meta = meta || {};
   if(meta.from) cameFrom = meta.from;
@@ -1993,7 +1997,8 @@ window.esignAttachPdf = function(file, meta){
   if(meta.kind) attachedKinds[meta.kind] = true;
 
   /* A request carrying an E&O form or a fee agreement names itself after the
-     client and the policy: "ANTONIO CARDENAS GOMEZ — Personal auto". The form
+     client and the policy: "ANTONIO CARDENAS GOMEZ — Personal auto —
+     Application". The form
      it was built from is the least useful part of that name, since the whole
      point of a request is that several forms travel in one, and a folder of
      requests all called "Auto Coverage Recommendation" tells nobody which
@@ -2001,7 +2006,7 @@ window.esignAttachPdf = function(file, meta){
      part is missing, and never overwrites a title already typed. */
   var title = document.getElementById('es-title');
   var byPolicy = (meta.insuredName && meta.policyType)
-    ? meta.insuredName.trim() + ' \u2014 ' + meta.policyType.trim()
+    ? meta.insuredName.trim() + ' \u2014 ' + meta.policyType.trim() + ' \u2014 ' + REQUEST_SUFFIX
     : '';
   if(!title.value.trim()){
     if(byPolicy && (meta.kind === 'coverage' || meta.kind === 'fee')) title.value = byPolicy;
