@@ -52,6 +52,18 @@ ALTER TABLE envelopes ADD COLUMN IF NOT EXISTS signing_order TEXT;
 -- built from. Washington requires the broker fee to be agreed in writing
 -- before it is charged, so a WA policy is not sent for signature without its
 -- fee agreement; these two are what that check reads.
+-- Which saved submissions this request was built from, so that filing the
+-- signed document can clear the forms behind it without guessing which ones
+-- they were. Recorded when the request is created.
+ALTER TABLE envelopes ADD COLUMN IF NOT EXISTS source_submissions TEXT;
+
+-- Filed in the agency management system, and put away here. The signed
+-- document is kept: archiving takes it out of the working list, it does not
+-- destroy it.
+ALTER TABLE envelopes ADD COLUMN IF NOT EXISTS hawksoft_at TIMESTAMPTZ;
+ALTER TABLE envelopes ADD COLUMN IF NOT EXISTS hawksoft_by TEXT;
+ALTER TABLE envelopes ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;
+
 ALTER TABLE envelopes ADD COLUMN IF NOT EXISTS policy_state TEXT;
 ALTER TABLE envelopes ADD COLUMN IF NOT EXISTS form_kinds   TEXT;
 

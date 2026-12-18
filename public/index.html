@@ -917,7 +917,9 @@ function downloadAuthPDF(mode){
         policyNumber:gvl('auth-policy'),pdfBase64:pdfBase64(doc),
         formData:{agentName:(document.getElementById('global-agent-name')||{}).value||''}})})
       .then(function(r){return r.json();})
-      .then(function(d){ if(d&&d.success&&typeof loadHistory==='function') loadHistory(); })
+      .then(function(d){
+        if(d&&d.success&&typeof window.esignNoteSubmission==='function') window.esignNoteSubmission(d.submissionId);
+        if(d&&d.success&&typeof loadHistory==='function') loadHistory(); })
       .catch(function(e){ showT('Added to the signature request, but save failed: '+e.message,'error'); });
     return;
   }
@@ -1300,7 +1302,10 @@ async function submitForm(formType,prefix,mode){
       // Confirmed on both paths. Sending for signature used to say only that
       // the form had joined the request, so a save that failed behind it
       // looked like success, which is how a broken save went unnoticed.
-      if(saveResp.ok&&saveData.success){showT(got+' & saved as EO-'+saveData.submissionId,'success');loadHistory();}
+      if(saveResp.ok&&saveData.success){
+        // So that filing the signed document later can clear this row.
+        if(toEsign&&typeof window.esignNoteSubmission==='function')window.esignNoteSubmission(saveData.submissionId);
+        showT(got+' & saved as EO-'+saveData.submissionId,'success');loadHistory();}
       else{showT(got+', but save failed: '+(saveData.error||'unknown error'),'error');}
     }catch(saveErr){showT(got+', but save failed: '+saveErr.message,'error');}
   }catch(e){showT('PDF error: '+e.message,'error');}

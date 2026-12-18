@@ -188,6 +188,7 @@ router.get('/envelopes', requireAuth, async (req, res) => {
     const { rows } = await db.query(
       `SELECT e.id, e.public_id, e.title, e.status, e.file_name, e.agent_name,
               e.created_at, e.sent_at, e.completed_at,
+              e.hawksoft_at, e.hawksoft_by, e.archived_at, e.source_submissions,
               COALESCE(json_agg(json_build_object(
                 'name', r.name, 'email', r.email, 'status', r.status, 'order', r.routing_order,
                 'signed_at', r.signed_at
@@ -199,9 +200,11 @@ router.get('/envelopes', requireAuth, async (req, res) => {
               (SELECT COUNT(*)::int FROM envelope_fields ef WHERE ef.envelope_id = e.id) AS field_count
          FROM envelopes e
          LEFT JOIN envelope_recipients r ON r.envelope_id = e.id
+        WHERE ($1 = '1' OR e.archived_at IS NULL)
         GROUP BY e.id
         ORDER BY e.created_at DESC
-        LIMIT 100`
+        LIMIT 100`,
+      [req.query.archived === '1' ? '1' : '0']
     );
     res.json({ success: true, envelopes: rows });
   } catch (e) {
@@ -434,9 +437,9 @@ router.post('/envelopes', requireAuth, upload.array('document', 12), async (req,
     const { rows } = await db.query(
       `INSERT INTO envelopes (public_id, agent_id, agent_name, agent_email, title, message,
                               insured_name, policy_number, signing_order,
-                              policy_state, form_kinds,
+                              policy_state, form_kinds, source_submissions,
                               file_name, file_mime, file_bytes, file_sha256, language, reminders_enabled)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,TRUE) RETURNING id, public_id`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,TRUE) RETURNING id, public_id`,
       [publicId(), req.session.agentId, req.session.agentName, req.session.email,
        title, (req.body.message || '').trim() || null,
        (req.body.insuredName || '').trim().slice(0, 120) || null,
@@ -445,6 +448,8 @@ router.post('/envelopes', requireAuth, upload.array('document', 12), async (req,
        (req.body.signAtOnce && recipients.length > 1) ? 'parallel' : 'sequential',
        String(req.body.policyState || '').trim().toUpperCase().slice(0, 2) || null,
        String(req.body.formKinds || '').trim().slice(0, 120) || null,
+       // Digits and commas only: this list decides what gets deleted later.
+       (String(req.body.sourceSubmissions || '').match(/\d+/g) || []).join(',') || null,
        fileName, 'application/pdf', merged, sha256(merged), language]
     );
     const envelope = rows[0];
@@ -916,6 +921,76 @@ router.delete('/envelopes/:id', requireAuth, async (req, res) => {
   } catch (e) {
     console.error('delete envelope:', e);
     res.status(500).json({ error: e.message });
+  }
+});
+
+/* Filed in the agency management system.
+ *
+ * Once the signed document is in HawkSoft this portal is no longer where it
+ * lives, and the forms it was built from are working papers: the signed
+ * document supersedes them. So marking it filed puts the request away and
+ * clears those forms.
+ *
+ * Only what the request recorded as its own is cleared. A request that never
+ * recorded which submissions it came from clears nothing and says so, rather
+ * than matching on a name and a time and deleting somebody else's record. A
+ * row rebuilt from this request counts as its own, since that is exactly what
+ * it is.
+ *
+ * Archiving keeps the signed document. It comes out of the working list; it
+ * is not destroyed, and the list can still be asked for it.
+ *
+ * What was deleted is written into the request's own history first, so the
+ * record of the clearing outlives the rows it cleared.
+ */
+router.post('/envelopes/:id/hawksoft', requireAuth, async (req, res) => {
+  const client = await db.pool.connect();
+  try {
+    const { rows } = await client.query(
+      `SELECT id, public_id, title, status, source_submissions, hawksoft_at
+         FROM envelopes WHERE id = $1`, [req.params.id]);
+    const env = rows[0];
+    if (!env) return res.status(404).json({ error: 'Signature request not found' });
+    if (env.status !== 'completed') {
+      return res.status(409).json({
+        error: 'Only a fully signed request can be filed. This one is ' + env.status + '.' });
+    }
+    if (env.hawksoft_at) {
+      return res.status(409).json({ error: 'This one was already filed on ' +
+        new Date(env.hawksoft_at).toLocaleDateString('en-US') + '.' });
+    }
+
+    const ids = (env.source_submissions || '').split(',').map((n) => parseInt(n, 10)).filter(Boolean);
+    const { rows: linked } = await client.query(
+      `SELECT id, form_type, client_name, policy_number FROM submissions
+        WHERE id = ANY($1::int[]) OR form_data->>'rebuiltFromEnvelope' = $2`,
+      [ids.length ? ids : [0], env.public_id]);
+
+    await client.query('BEGIN');
+    await client.query(
+      `UPDATE envelopes SET hawksoft_at = NOW(), hawksoft_by = $2, archived_at = NOW()
+        WHERE id = $1`, [env.id, req.session.agentName || null]);
+    await logEvent(env.id, 'filed_in_hawksoft', req, {
+      actor: req.session.agentName,
+      detail: { clearedSubmissions: linked.map((r) => ({
+        id: r.id, formType: r.form_type, client: r.client_name, policy: r.policy_number })) },
+    });
+    if (linked.length) {
+      await client.query('DELETE FROM submissions WHERE id = ANY($1::int[])',
+        [linked.map((r) => r.id)]);
+    }
+    await client.query('COMMIT');
+
+    res.json({ success: true, archived: true, cleared: linked.length,
+               clearedRecords: linked.map((r) => ({ id: r.id, formType: r.form_type, client: r.client_name })),
+               note: linked.length ? undefined
+                 : 'This request did not record which saved forms it was built from, so none were cleared.' });
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('hawksoft:', e);
+    res.status(500).json({ error: e.message });
+  } finally {
+    client.release();
   }
 });
 
