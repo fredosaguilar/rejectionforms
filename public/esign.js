@@ -176,6 +176,12 @@ var html =
     '<p style="font-size:12px;color:var(--muted)">Start typing a saved signer’s name or email to fill in their contact details. Move recipients up or down to set signing order.</p>' +
     '<datalist id="es-name-suggestions"></datalist><datalist id="es-email-suggestions"></datalist><div id="es-rcpts"></div>' +
     '<button class="btn btn-sec" id="es-add" style="margin-top:8px">+ Add another recipient</button>' +
+    '<label id="es-atonce-row" hidden style="display:flex;gap:9px;align-items:flex-start;margin-top:14px;font-size:12.5px;cursor:pointer">' +
+      '<input type="checkbox" id="es-atonce" style="margin-top:2px;width:18px;height:18px;flex-shrink:0">' +
+      '<span>Everyone can sign at once.<br>' +
+      '<span style="color:var(--muted)">Every recipient gets their link straight away instead of waiting for the person above them. ' +
+      'Leave this off where the order matters \u2014 where one person signs only after another has.</span></span>' +
+    '</label>' +
   '</div>' +
   '<div class="es-pane-actions"><button class="btn btn-sec" data-es-back="1" type="button">&larr; Back</button><button class="btn btn-pri" id="es-next-rcpt" type="button">Continue to field placement &rarr;</button></div>' +
   '</div>' +
@@ -335,10 +341,15 @@ function refreshReview(){
   if(doc) doc.textContent=title || (files[0] && files[0].name) || 'No document selected';
   var count=validRecipients().length;
   if(people) people.textContent=count + (count===1?' recipient':' recipients');
+  var atOnceRow=document.getElementById('es-atonce-row');
+  if(atOnceRow) atOnceRow.hidden = count < 2;
+  var atOnce = signAtOnce();
   var order=document.getElementById('es-order-summary');
-  if(order) order.innerHTML='<strong>Signing order</strong><br>' + recipientNames().map(function(n,i){
-    return (i+1) + '. ' + esc(n) + (i<count-1?' → ':'');
-  }).join(' ');
+  if(order) order.innerHTML = atOnce
+    ? '<strong>Signing order</strong><br>Everyone at once: ' + recipientNames().map(esc).join(', ')
+    : '<strong>Signing order</strong><br>' + recipientNames().map(function(n,i){
+        return (i+1) + '. ' + esc(n) + (i<count-1?' → ':'');
+      }).join(' ');
   if(field) field.textContent=fields.length ? fields.length + (fields.length===1?' field placed':' fields placed') : 'Fields required';
   var placeDoc=document.getElementById('es-place-doc');
   var placePeople=document.getElementById('es-place-rcpts');
@@ -1156,7 +1167,7 @@ async function saveDraftAndExit(btn){
       var r = await fetch('/api/esign/envelopes/' + resumeId + '/draft', {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(Object.assign({ title: title, recipients: JSON.stringify(list),
-          fields: JSON.stringify(fields) }, esFiling())),
+          fields: JSON.stringify(fields), signAtOnce: signAtOnce() }, esFiling())),
       });
       var d = await r.json();
       if(!r.ok || !d.success) throw new Error(d.error || 'Could not save');
@@ -1165,6 +1176,7 @@ async function saveDraftAndExit(btn){
       var fd = new FormData();
       files.forEach(function(f){ fd.append('document', f); });
       fd.append('title', title);
+      fd.append('signAtOnce', signAtOnce() ? '1' : '');
       fd.append('insuredName', esFiling().insuredName);
       fd.append('policyNumber', esFiling().policyNumber);
       fd.append('recipients', JSON.stringify(list));
@@ -1230,6 +1242,19 @@ document.addEventListener('keydown', function(e){
 });
 
 /* ---- recipients -------------------------------------------------------- */
+// Ticking the box changes what the review panel says is about to happen, so
+// it has to redraw.
+document.addEventListener('change', function(e){
+  if(e.target && e.target.id === 'es-atonce'){ refreshReview(); refreshReady(); }
+});
+
+/* Whether the recipients may sign in any order. Only ever on with more than
+   one of them, so a single-signer request cannot be marked parallel. */
+function signAtOnce(){
+  var cb = document.getElementById('es-atonce');
+  return !!(cb && cb.checked && validRecipients().length > 1);
+}
+
 var rcpts = document.getElementById('es-rcpts');
 rcpts.addEventListener('input', refreshReady);
 var savedRecipients = [];
@@ -1378,6 +1403,7 @@ document.getElementById('es-send').addEventListener('click', async function(){
     var fd = new FormData();
     files.forEach(function(f){ fd.append('document', f); });
     fd.append('title', title);
+    fd.append('signAtOnce', signAtOnce() ? '1' : '');
     fd.append('insuredName', esFiling().insuredName);
     fd.append('policyNumber', esFiling().policyNumber);
     fd.append('recipients', JSON.stringify(list));
@@ -1414,6 +1440,7 @@ function resetForm(){
   if(note) note.hidden = true;
   renderFiles();
   document.getElementById('es-title').value = '';
+  document.getElementById('es-atonce').checked = false;
   document.getElementById('es-insured').value = '';
   document.getElementById('es-policy').value = '';
   rcpts.innerHTML = ''; addRecipient();
@@ -1461,6 +1488,7 @@ async function continueDraft(id){
     resumeId = id;
     files = [f];
     document.getElementById('es-title').value = d.envelope.title || '';
+    document.getElementById('es-atonce').checked = d.envelope.signing_order === 'parallel';
     document.getElementById('es-insured').value = d.envelope.insured_name || '';
     document.getElementById('es-policy').value = d.envelope.policy_number || '';
     renderFiles();

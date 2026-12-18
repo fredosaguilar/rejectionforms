@@ -242,7 +242,7 @@ router.get('/envelopes/:id', requireAuth, async (req, res) => {
   try {
     const { rows } = await db.query(
       `SELECT id, public_id, title, message, status, file_name, file_sha256,
-              signed_sha256, agent_name, insured_name, policy_number,
+              signed_sha256, agent_name, insured_name, policy_number, signing_order,
               created_at, sent_at, completed_at,
               voided_at, void_reason
          FROM envelopes WHERE id = $1`, [req.params.id]);
@@ -414,13 +414,15 @@ router.post('/envelopes', requireAuth, upload.array('document', 12), async (req,
 
     const { rows } = await db.query(
       `INSERT INTO envelopes (public_id, agent_id, agent_name, agent_email, title, message,
-                              insured_name, policy_number,
+                              insured_name, policy_number, signing_order,
                               file_name, file_mime, file_bytes, file_sha256, language, reminders_enabled)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,TRUE) RETURNING id, public_id`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,TRUE) RETURNING id, public_id`,
       [publicId(), req.session.agentId, req.session.agentName, req.session.email,
        title, (req.body.message || '').trim() || null,
        (req.body.insuredName || '').trim().slice(0, 120) || null,
        (req.body.policyNumber || '').trim().slice(0, 60) || null,
+       // Only ever parallel with more than one recipient to be parallel with.
+       (req.body.signAtOnce && recipients.length > 1) ? 'parallel' : 'sequential',
        fileName, 'application/pdf', merged, sha256(merged), language]
     );
     const envelope = rows[0];
@@ -516,8 +518,9 @@ router.put('/envelopes/:id/draft', requireAuth, async (req, res) => {
     await client.query('BEGIN');
     if (title) await client.query(`UPDATE envelopes SET title = $2 WHERE id = $1`, [req.params.id, title]);
     await client.query(
-      `UPDATE envelopes SET insured_name = $2, policy_number = $3 WHERE id = $1`,
-      [req.params.id, insured, policy]);
+      `UPDATE envelopes SET insured_name = $2, policy_number = $3, signing_order = $4 WHERE id = $1`,
+      [req.params.id, insured, policy,
+       (req.body.signAtOnce && recipients.length > 1) ? 'parallel' : 'sequential']);
     // Deleting the recipients cascades their fields, so both are rebuilt here.
     await client.query(`DELETE FROM envelope_recipients WHERE envelope_id = $1`, [req.params.id]);
 
@@ -905,14 +908,18 @@ router.get('/envelopes/:id/document', requireAuth, async (req, res) => {
 async function loadByToken(token) {
   const { rows } = await db.query(
     `SELECT r.*, e.id AS env_id, e.public_id, e.title, e.message, e.status AS env_status,
-            e.file_name, e.agent_name, e.language
+            e.file_name, e.agent_name, e.language, e.signing_order
        FROM envelope_recipients r
        JOIN envelopes e ON e.id = r.envelope_id
       WHERE r.token_hash = $1`, [hashToken(token)]);
   return rows[0] || null;
 }
 
+/* Whether it is this recipient's turn.
+   Where the sender said the order does not matter, it always is: everyone was
+   given a link at once and none of them is waiting on anybody. */
 async function currentTurn(r) {
+  if (r.signing_order === 'parallel') return r.status !== 'signed';
   const { rows } = await db.query(
     `SELECT MIN(routing_order)::int AS turn FROM envelope_recipients
       WHERE envelope_id=$1 AND status <> 'signed'`, [r.env_id]);
@@ -1023,6 +1030,9 @@ pub.post('/:token/sign', async (req, res) => {
 
     const typed = String(req.body.typedName || '').trim();
     const sig   = String(req.body.signaturePng || '');
+    // Drawn by hand, or typed and set in a script face. Both are a signature;
+    // the certificate records which, and anything unrecognised reads as drawn.
+    const sigMode = req.body.signatureMode === 'typed' ? 'typed' : 'drawn';
     if (!typed) return res.status(400).json({ error: 'Type your full name to signify intent to sign.' });
     if (!/^data:image\/png;base64,/.test(sig)) return res.status(400).json({ error: 'A drawn signature is required.' });
 
@@ -1067,9 +1077,9 @@ pub.post('/:token/sign', async (req, res) => {
     await db.query(
       `UPDATE envelope_recipients
           SET status='signed', signed_at=NOW(), signed_ip=$2, signed_ua=$3,
-              signature_png=$4, typed_name=$5
+              signature_png=$4, typed_name=$5, signature_mode=$6
         WHERE id=$1`,
-      [r.id, clientIp(req), (req.get('user-agent') || '').slice(0, 400), sig, typed]);
+      [r.id, clientIp(req), (req.get('user-agent') || '').slice(0, 400), sig, typed, sigMode]);
     // The printed name comes from the signature transaction rather than from the
     // browser, so what prints is the same name the certificate records.
     await db.query(

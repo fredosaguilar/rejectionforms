@@ -101,9 +101,28 @@ canvas.sig{width:100%;height:130px;border:1px dashed var(--border2);border-radiu
 .fb.needs-attention{font-size:9px;padding:0 3px}
 .fb.needs-attention:before{position:absolute;top:50%;display:grid;place-items:center;width:22px;height:22px;transform:translateY(-50%);border-radius:50%;background:var(--gold);color:#fff;font-size:14px;font-weight:800;line-height:1;box-shadow:0 3px 8px rgba(0,0,0,.18);z-index:4}
 .fb.needs-attention.guide-left:before{content:'→';right:calc(100% + 5px)}.fb.needs-attention.guide-right:before{content:'←';left:calc(100% + 5px)}
+/* A signature field is drawn at the size it will occupy on the page, which on
+   a phone is about eleven pixels tall — far under the forty-four a finger
+   needs. The box stays exactly where it is and exactly the size the signature
+   will be; an invisible pad around it catches the tap. Only where the pointer
+   is coarse, so a mouse is unaffected, and only on a field still waiting to be
+   filled, where a stray tap costs nothing. The field being pointed at wins any
+   overlap with its neighbours. */
+@media (pointer: coarse){
+  .fb:not(.done){overflow:visible}
+  .fb:not(.done)::after{
+    content:'';position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:max(100%,44px);height:max(100%,44px);z-index:3
+  }
+  .fb.needs-attention:not(.done)::after{z-index:5}
+}
 @keyframes fieldPulse{50%{box-shadow:0 0 0 9px rgba(200,146,42,.10)}}
 .fb.done{border-style:solid;background:rgba(26,107,69,.10);border-color:var(--ok);color:var(--ok);cursor:default}
 .fb img{max-width:100%;max-height:100%;object-fit:contain}
+.sigmode{display:flex;gap:0;margin:0 0 8px;border:1px solid var(--border2);border-radius:8px;overflow:hidden;width:fit-content}
+.sigmode-tab{appearance:none;border:0;background:#fff;color:var(--muted);font:inherit;font-size:12.5px;padding:7px 16px;cursor:pointer;min-height:40px}
+.sigmode-tab + .sigmode-tab{border-left:1px solid var(--border2)}
+.sigmode-tab.is-on{background:var(--navy);color:#fff;font-weight:600}
 .fb input,.fb textarea{width:100%;height:100%;border:none;background:transparent;font:inherit;font-size:12px;text-align:center;color:var(--text)}
 .fb textarea{line-height:1.2;padding:1px 2px;resize:none;overflow:hidden;white-space:pre-wrap;overflow-wrap:break-word;display:block}
 .fb input:focus,.fb textarea:focus{outline:none}
@@ -217,7 +236,9 @@ canvas.sig{width:100%;height:130px;border:1px dashed var(--border2);border-radiu
         <p class="sub">Click the highlighted box to stamp the signature you just created onto the document.</p></div>
       <div class="card-bd">
         <div class="err" id="field-err" hidden></div>
+        <div id="field-note" hidden style="background:#eaf5ef;border:1px solid #b9ddc9;color:#1a6b45;border-radius:8px;padding:8px 10px;font-size:12.5px;margin-bottom:10px"></div>
         <div class="todo" id="todo">Loading document…</div>
+        <button class="btn btn-sec" id="apply-all" type="button" hidden style="margin:0 0 12px"></button>
         <div class="pages" id="pages"></div>
         <div class="row placement-actions" style="margin-top:18px"><button class="btn" id="field-back" type="button">← Back</button><button class="btn btn-pri btn-wide" id="field-submit" type="button">Finish and sign document</button></div>
       </div>
@@ -230,10 +251,14 @@ canvas.sig{width:100%;height:130px;border:1px dashed var(--border2);border-radiu
 
         <div class="tap-callout" id="signature-pointer">Draw your signature in the box below</div>
         <div class="fld" id="main-pad-fld">
-          <div class="lbl">Draw your signature</div>
+          <div class="lbl" id="pad-lbl">Draw your signature</div>
+          <div class="sigmode" role="tablist">
+            <button type="button" class="sigmode-tab is-on" id="mode-draw" role="tab">Draw it</button>
+            <button type="button" class="sigmode-tab" id="mode-type" role="tab">Type it</button>
+          </div>
           <canvas class="sig" id="pad"></canvas>
           <div class="sigrow">
-            <span class="hint">Draw using a mouse, trackpad or finger.</span>
+            <span class="hint" id="pad-hint">Draw using a mouse, trackpad or finger.</span>
             <button class="btn-link" id="clear">Clear</button>
           </div>
         </div>
@@ -330,6 +355,52 @@ function makePad(canvas, onDraw){
   return {
     size: size,
     ink: function(){ return lastInk; },
+    /* The pad exactly as it stands, untrimmed, so it can be put back after a
+       reload without re-deriving anything or changing its shape. */
+    raw: function(){ return has ? canvas.toDataURL('image/png') : null; },
+    typeIn: function(text){
+      var w = canvas.width / density, h = canvas.height / density;
+      ctx.save(); ctx.setTransform(1,0,0,1,0,0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.restore();
+      has = false;
+      var t = String(text || '').trim();
+      if(t){
+        ctx.save();
+        ctx.setTransform(density, 0, 0, density, 0, 0);
+        ctx.fillStyle = '#1a1a1a';
+        ctx.textBaseline = 'middle';
+        // A hand-written face where the device has one, and whatever italic it
+        // falls back to where it does not. The result is captured as a picture,
+        // so the document is fixed however it rendered here.
+        var face = function(px){
+          return 'italic ' + px + 'px "Snell Roundhand","Apple Chancery","Segoe Script",' +
+                 '"Lucida Handwriting","Brush Script MT",cursive';
+        };
+        var size = Math.min(h * 0.6, 56), max = w * 0.88;
+        ctx.font = face(size);
+        while(ctx.measureText(t).width > max && size > 12){ size -= 1; ctx.font = face(size); }
+        ctx.fillText(t, (w - ctx.measureText(t).width) / 2, h / 2);
+        ctx.restore();
+        has = true;
+      }
+      if(onDraw) onDraw();
+      draws.forEach(function(fn){ fn(); });
+    },
+    load: function(url){
+      if(!url) return;
+      var i = new Image();
+      i.onload = function(){
+        ctx.save(); ctx.setTransform(1,0,0,1,0,0);
+        ctx.clearRect(0,0,canvas.width,canvas.height);
+        ctx.drawImage(i, 0, 0, canvas.width, canvas.height);
+        ctx.restore();
+        has = true;
+        if(onDraw) onDraw();
+        draws.forEach(function(fn){ fn(); });
+      };
+      i.src = url;
+    },
     onDraw: function(fn){ draws.push(fn); },
     has: function(){ return has; },
     /* The image is trimmed to the ink before it leaves here.
@@ -451,6 +522,16 @@ var T = {
     needSigFields: 'Draw your signature in the box above the document, then apply it to the fields.',
     needFields: function(n){ return 'Complete the ' + n + ' highlighted field(s) on the document first.'; },
     todoLeft: function(n){ return n + (n === 1 ? ' required field left to complete.' : ' required fields left to complete.'); },
+    applyAll: function(n){ return 'Use this signature on all ' + n + ' remaining places'; },
+    modeDraw: 'Draw it',
+    modeType: 'Type it',
+    padLblDrawn: 'Draw your signature',
+    padLblTyped: 'Your signature',
+    padHintDrawn: 'Draw using a mouse, trackpad or finger.',
+    padHintTyped: 'Taken from the name you type below.',
+    pointerDrawn: 'Draw your signature in the box below',
+    pointerTyped: 'Type your name below and it becomes your signature',
+    resumed: 'Picking up where you left off.',
     todoDone: 'All required fields are complete.',
     todoLoading: 'Loading document…',
     adoptFirst: 'Draw your signature in the box above first, then click the field.',
@@ -520,6 +601,16 @@ var T = {
     needSigFields: 'Dibuje su firma en el cuadro sobre el documento y luego aplíquela a los campos.',
     needFields: function(n){ return 'Primero complete los ' + n + ' campo(s) resaltado(s) en el documento.'; },
     todoLeft: function(n){ return n === 1 ? 'Queda 1 campo obligatorio por completar.' : 'Quedan ' + n + ' campos obligatorios por completar.'; },
+    applyAll: function(n){ return 'Usar esta firma en los ' + n + ' lugares restantes'; },
+    modeDraw: 'Dibujarla',
+    modeType: 'Escribirla',
+    padLblDrawn: 'Dibuje su firma',
+    padLblTyped: 'Su firma',
+    padHintDrawn: 'Dibuje con el ratón, el trackpad o el dedo.',
+    padHintTyped: 'Se toma del nombre que escriba abajo.',
+    pointerDrawn: 'Dibuje su firma en el recuadro de abajo',
+    pointerTyped: 'Escriba su nombre abajo y será su firma',
+    resumed: 'Continuamos donde lo dejó.',
     todoDone: 'Todos los campos obligatorios están completos.',
     todoLoading: 'Cargando documento…',
     adoptFirst: 'Primero dibuje su firma en el cuadro de arriba y luego haga clic en el campo.',
@@ -557,6 +648,10 @@ function applyLanguage(lang){
   $('consent-btn').textContent = L.contBtn;
   $('consent-card').querySelector('h1').textContent = L.consentH;
   $('sign-card').querySelector('h1').textContent = L.signH;
+  $('mode-draw').textContent = L.modeDraw;
+  $('mode-type').textContent = L.modeType;
+  // Re-states the pad's own wording for whichever way is currently chosen.
+  if(typeof setSignatureMode === 'function') setSignatureMode(SIG_MODE);
   var fh = $('fields-card').querySelectorAll('h1, .sub');
   fh[0].textContent = L.fieldsH; if(fh[1]) fh[1].textContent = L.fieldsSub;
   $('consent-back').textContent = '← ' + L.back;
@@ -643,6 +738,75 @@ function printedName(){
   var el = $('typed');
   return (el && el.value.trim()) || '';
 }
+/* What has been entered so far, kept in the browser.
+ *
+ * Until now a signer who lost signal, or whose phone put the tab to sleep,
+ * came back to an empty document and started again: draw the signature, tap
+ * every field. None of it had ever left the page.
+ *
+ * The raw link is not written down. The key is derived from it, so what is in
+ * storage cannot be turned back into a way to sign. It is cleared the moment
+ * the document is submitted or declined, so a signature is not left behind on
+ * a shared phone. */
+function progressKey(){
+  var h = 5381;
+  for(var i = 0; i < token.length; i++) h = ((h * 33) ^ token.charCodeAt(i)) >>> 0;
+  return 'cbi-sign-' + h.toString(36);
+}
+function saveProgress(){
+  try {
+    var fields = {};
+    Object.keys(values).forEach(function(k){
+      var v = values[k];
+      // The signature is the same image on every field; it is kept once below.
+      fields[k] = v.valuePng ? { sig: true, natW: v.natW } : { value: v.value };
+    });
+    localStorage.setItem(progressKey(), JSON.stringify({
+      v: 1, at: Date.now(),
+      typed: ($('typed') && $('typed').value) || '',
+      pad: padMain.has() ? padMain.raw() : null,
+      fields: fields
+    }));
+  } catch(e){ /* full, blocked, or private browsing: carry on without it */ }
+}
+function clearProgress(){
+  try { localStorage.removeItem(progressKey()); } catch(e){}
+}
+function loadProgress(){
+  try {
+    var raw = localStorage.getItem(progressKey());
+    if(!raw) return null;
+    var d = JSON.parse(raw);
+    if(!d || d.v !== 1) return null;
+    // A week is longer than any signing session and shorter than a stale
+    // signature is welcome to live on a device.
+    if(Date.now() - (d.at || 0) > 7 * 24 * 3600 * 1000){ clearProgress(); return null; }
+    return d;
+  } catch(e){ return null; }
+}
+
+/* Puts the adopted signature on one field. */
+function stampSignature(f){
+  var png = padMain.data(), ink = padMain.ink();
+  values[f.id] = { id: f.id, valuePng: png, natW: naturalWidthFraction(f, ink) };
+}
+
+/* The fields this signer still has to sign or initial.
+   A document asking for a signature in six places asked for six taps, each one
+   a scroll away from the last. */
+function remainingSignatureFields(){
+  return FIELDS.filter(function(f){
+    return (f.type === 'signature' || f.type === 'initials') && !fieldIsComplete(f);
+  });
+}
+function applyToRemaining(){
+  if(!padMain.has()) return;
+  remainingSignatureFields().forEach(stampSignature);
+  saveProgress();
+  renderFields();
+  focusNextRequired();
+}
+
 function fieldIsComplete(f){
   // Filled from the signature itself, so it is never the signer's to complete.
   if(f.type === 'printed_name') return true;
@@ -665,6 +829,13 @@ function updateTodo(){
   var n = remaining();
   $('todo').textContent = n === 0 ? L.todoDone : L.todoLeft(n);
   $('todo').style.color = n === 0 ? 'var(--ok)' : 'var(--muted)';
+  var left = remainingSignatureFields().length, all = $('apply-all');
+  if(all){
+    // Worth offering from the second one on: for a single field the tap is
+    // the same work and lands where they are already looking.
+    all.hidden = !(left > 1 && padMain.has());
+    all.textContent = L.applyAll(left);
+  }
 }
 /* Marks the button that is now the thing to do.
  *
@@ -718,9 +889,6 @@ function fitPrefilled(el){
   });
 }
 
-function renderFields(){
-  if(!docRendered) return;
-  document.querySelectorAll('.fl').forEach(function(l){ l.innerHTML = ''; });
 /* How wide the signature is, as a fraction of the page it is going onto,
    at the size it was actually drawn.
  *
@@ -747,6 +915,10 @@ function signatureBox(natW, aspect, boxW, boxH, pageW){
   var wgt = Math.min(fitW, maxW);
   return { w: wgt, h: wgt / aspect };
 }
+
+function renderFields(){
+  if(!docRendered) return;
+  document.querySelectorAll('.fl').forEach(function(l){ l.innerHTML = ''; });
 
   var LABEL = { signature:L.lblSign, initials:L.lblInit, date:L.lblDate, checkbox:L.lblCheckbox, text:L.lblText,
                 printed_name:L.lblPrinted };
@@ -809,7 +981,7 @@ function signatureBox(natW, aspect, boxW, boxH, pageW){
         inp.style.height = '100%';
       };
       inp.addEventListener('input', function(){
-        values[f.id] = { id: f.id, value: this.value }; grow(); updateTodo();
+        values[f.id] = { id: f.id, value: this.value }; grow(); updateTodo(); saveProgress();
       });
       inp.addEventListener('blur', function(){ if(this.value.trim()){ renderFields(); focusNextRequired(); } });
       el.appendChild(inp);
@@ -818,16 +990,18 @@ function signatureBox(natW, aspect, boxW, boxH, pageW){
       el.addEventListener('click', function(){
         if(f.type === 'date'){
           values[f.id] = { id: f.id, value: todayStr() };
+          saveProgress();
         } else if(f.type === 'checkbox'){
           values[f.id] = { id: f.id, value: 'X' };
+          saveProgress();
         } else {
           if(!padMain.has()){
             alert(L.adoptFirst);
             SIGN_STAGE = 'capture'; setStep(3); sizePad();
             return;
           }
-          var png = padMain.data(), ink = padMain.ink();
-          values[f.id] = { id: f.id, valuePng: png, natW: naturalWidthFraction(f, ink) };
+          stampSignature(f);
+          saveProgress();
         }
         renderFields(); focusNextRequired();
       });
@@ -894,11 +1068,47 @@ fetch(api).then(function(r){ return r.json().then(function(d){ return { ok: r.ok
   document.title = d.title + ' — Sign';
   FIELDS = d.fields || [];
   $('typed').value = d.recipientName || '';
+
+  // Anything entered before a reload, put back.
+  var kept = loadProgress();
+  if(kept){
+    if(kept.typed) $('typed').value = kept.typed;
+    var byId = {};
+    FIELDS.forEach(function(f){ byId[f.id] = f; });
+    Object.keys(kept.fields || {}).forEach(function(k){
+      if(!byId[k]) return;                       // the sender changed the document
+      var v = kept.fields[k];
+      if(v.sig && kept.pad) values[k] = { id: Number(k), valuePng: null, natW: v.natW, pending: true };
+      else if(v.value != null) values[k] = { id: Number(k), value: v.value };
+    });
+    if(kept.pad) padMain.load(kept.pad);
+  }
   show('main');
   setStep(d.consented ? 3 : 1);
   sizePad();
   renderReviewPage();
   if (d.consented) { $('review-btn').hidden = true; afterConsent(); }
+
+  /* Coming back to a document already part-signed: the signature goes back on
+     the pad, the fields it was stamped on get it again, and the signer is put
+     back at the document rather than at the start of the signing steps. The
+     pad restores from an image, so this waits for it. */
+  if(kept && kept.pad && FIELDS.length){
+    padMain.onDraw(function restored(){
+      var any = false;
+      Object.keys(values).forEach(function(k){
+        if(!values[k].pending) return;
+        var f = FIELDS.find(function(x){ return String(x.id) === String(k); });
+        if(f){ stampSignature(f); any = true; }
+      });
+      if(any && d.consented && SIGN_STAGE === 'capture'){
+        openPlacement();
+        showNote(L.resumed);
+      } else {
+        renderFields(); updateTodo();
+      }
+    });
+  }
 })
 .catch(function(e){ problem('Could not load this document', e.message); });
 
@@ -909,6 +1119,7 @@ $('review-btn').addEventListener('click', function(){
     requestAnimationFrame(function(){ $('consent-choice').scrollIntoView({ behavior:'smooth', block:'center' }); });
   });
 });
+$('apply-all').addEventListener('click', applyToRemaining);
 $('review-prev').addEventListener('click', function(){ reviewPage--; renderReviewPage(); });
 $('review-next').addEventListener('click', function(){ reviewPage++; renderReviewPage(); });
 $('consent-back').addEventListener('click', function(){ setStep(1); renderReviewPage(); });
@@ -925,9 +1136,42 @@ $('agree').addEventListener('change', function(){
   refreshReady();
 });
 
+/* Drawing with a finger is the step people give up on, and it was the only way
+   through: a drawn signature was required on top of typing the name, which is
+   the same name twice over. Typing it is now an equal choice. The typed name
+   is rendered onto the same pad, so what is adopted, stamped and certified is
+   a picture of a signature either way, and nothing downstream changes. */
+var SIG_MODE = 'drawn';
+function setSignatureMode(mode){
+  var want = mode === 'typed' ? 'typed' : 'drawn';
+  var changed = want !== SIG_MODE;
+  SIG_MODE = want;
+  var typed = SIG_MODE === 'typed';
+  $('mode-draw').classList.toggle('is-on', !typed);
+  $('mode-type').classList.toggle('is-on', typed);
+  $('pad').style.pointerEvents = typed ? 'none' : '';
+  $('pad-lbl').textContent = typed ? L.padLblTyped : L.padLblDrawn;
+  $('pad-hint').textContent = typed ? L.padHintTyped : L.padHintDrawn;
+  $('clear').hidden = typed;
+  var pointer = $('signature-pointer');
+  if(pointer) pointer.textContent = typed ? L.pointerTyped : L.pointerDrawn;
+  // Only on a real switch: re-applying the current mode must not wipe a
+  // signature already on the pad, whether drawn, typed or restored.
+  if(changed){
+    if(typed) padMain.typeIn($('typed').value);
+    else padMain.clear();
+  }
+  refreshReady();
+}
+$('mode-draw').addEventListener('click', function(){ setSignatureMode('drawn'); });
+$('mode-type').addEventListener('click', function(){ setSignatureMode('typed'); });
+
 // The sign button waits on a typed name and a drawn signature; both can change
 // at any moment, so both are watched.
-$('typed').addEventListener('input', refreshReady);
+$('typed').addEventListener('input', function(){
+  if(SIG_MODE === 'typed') padMain.typeIn(this.value);
+  refreshReady();
+});
 padMain.onDraw(refreshReady);
 $('consent-btn').addEventListener('click', function(){
   var b = this; b.disabled = true; b.textContent = 'Saving…';
@@ -982,6 +1226,15 @@ $('disc-toggle').addEventListener('click', function(){
 
 function adoptedSignature(){ return padMain; }
 
+/* A quiet line above the document, for something the signer should know but
+   need not act on. */
+function showNote(text){
+  var el = $('field-note');
+  if(!el || !text) return;
+  el.textContent = text;
+  el.hidden = false;
+}
+
 function openPlacement(){
   var err = $('sign-err'); err.hidden = true;
   if(!$('typed').value.trim()){ err.textContent = L.needName; err.hidden = false; return; }
@@ -1024,12 +1277,14 @@ function finishSigning(button){
     body: JSON.stringify({
       typedName: typed,
       signaturePng: adoptedSignature().data(),
+      signatureMode: SIG_MODE,
       fields: Object.keys(values).map(function(k){ return values[k]; })
     })
   })
   .then(function(r){ return r.json().then(function(d){ return { ok: r.ok, d: d }; }); })
   .then(function(res){
     if (!res.ok) throw new Error(res.d.error || 'Could not record your signature');
+    clearProgress();
     show('done');
     if (res.d.completed) {
       $('done-p').textContent = L.doneAll;
@@ -1063,7 +1318,7 @@ $('decline').addEventListener('click', function(){
   var reason = prompt(L.declinePrompt);
   if (reason === null) return;
   fetch(api + '/decline', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ reason: reason }) })
-  .then(function(){ show('declined'); })
+  .then(function(){ clearProgress(); show('declined'); })
   .catch(function(e){ alert(e.message); });
 });
 })();
