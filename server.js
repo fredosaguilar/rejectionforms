@@ -294,12 +294,37 @@ app.get('/setup-admin-xyz123', async (req, res) => {
   }
 });
 
+/* What this instance is and whether it came up properly.
+ *
+ * A migration that failed used to be a line in the log reading "Migration
+ * note", after which the server carried on serving an application whose saves
+ * could not work. It went unnoticed for a fortnight. The outcome is now part
+ * of the health of the process: a boot that could not bring the schema up to
+ * date is not healthy, and says so to anything that asks.
+ *
+ * The commit is whatever the platform says it deployed, which is the only
+ * way from outside to tell a deploy that landed from one that did not. */
+const boot = {
+  startedAt: new Date().toISOString(),
+  commit: (process.env.RAILWAY_GIT_COMMIT_SHA || process.env.GIT_COMMIT_SHA || '').slice(0, 12) || null,
+  migrations: 'pending',
+  migrationError: null,
+};
+
 app.get('/health', async (req, res) => {
   try {
     await db.query('SELECT 1');
-    res.json({ status: 'ok', ts: new Date().toISOString() });
+    const ok = boot.migrations !== 'failed';
+    res.status(ok ? 200 : 503).json({
+      status: ok ? 'ok' : 'migrations_failed',
+      ts: new Date().toISOString(),
+      startedAt: boot.startedAt,
+      commit: boot.commit,
+      migrations: boot.migrations,
+      migrationError: boot.migrationError,
+    });
   } catch (e) {
-    res.status(503).json({ status: 'db_error', error: e.message });
+    res.status(503).json({ status: 'db_error', error: e.message, commit: boot.commit });
   }
 });
 
@@ -347,9 +372,14 @@ app.listen(PORT, async () => {
       );
       CREATE INDEX IF NOT EXISTS idx_portal_sso_expiry ON portal_sso_codes(expires_at);
     `);
+    boot.migrations = 'ok';
     console.log('Schema migration complete');
   } catch(e) {
-    console.log('Migration note:', e.message);
+    // Loud, and visible from outside. A schema the application expects and the
+    // database does not have is not a note.
+    boot.migrations = 'failed';
+    boot.migrationError = e.message;
+    console.error('MIGRATION FAILED — the application expects a schema the database does not have:', e.message);
   }
 
   // Started after the migration, so the first pass cannot read columns that
