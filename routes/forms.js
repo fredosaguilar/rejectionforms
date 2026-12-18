@@ -98,53 +98,114 @@ router.get('/:id/pdf', requireAuth, async (req, res) => {
  * alone, because reporting a scanned application as a lost form would send
  * somebody looking for a record that never existed.
  */
-const FORM_FILE = `(e.file_name LIKE 'EO-%' OR e.file_name LIKE 'Auth-EO-%' OR e.file_name LIKE 'WA-Fee-Agreement-%')`;
+/* Whether a signature request was built from a form here.
+ *
+ * Two things say so, and it needs either. The file name, because the portal
+ * names what it builds — but only the FIRST file's name is kept, so a request
+ * that began with a PDF somebody chose off their desk and had a form added
+ * after it is invisible that way. And the title, because the portal names
+ * those too, which catches the rest.
+ *
+ * A request built only from documents chosen off a desk matches neither, and
+ * is left alone: reporting a scanned application as a lost form would send
+ * somebody looking for a record that never existed.
+ */
+const FORM_FILE = `(
+     e.file_name LIKE 'EO-%' OR e.file_name LIKE 'Auth-EO-%' OR e.file_name LIKE 'WA-Fee-Agreement-%'
+  OR e.title LIKE '%Coverage Recommendation%' OR e.title LIKE '%Broker Fee Agreement%'
+  OR e.title LIKE '%Third Party Authorization%' OR e.title LIKE '%Vehicle Removal%'
+  OR e.title LIKE '% — Application' OR e.title LIKE '% - Application'
+)`;
 const KIND_FROM_FILE = `CASE
-      WHEN e.file_name LIKE 'Auth-EO-%'        THEN 'third_party_auth'
-      WHEN e.file_name LIKE 'WA-Fee-Agreement-%' THEN 'fee_agreement'
-      WHEN e.file_name LIKE 'EO-auto_cov-%'    THEN 'auto_cov'
-      WHEN e.file_name LIKE 'EO-home_cov-%'    THEN 'home_cov'
-      WHEN e.file_name LIKE 'EO-trucking_cov-%' THEN 'trucking_cov'
-      WHEN e.file_name LIKE 'EO-contractor_cov-%' THEN 'contractor_cov'
-      WHEN e.file_name LIKE 'EO-vehicle_removal-%' THEN 'vehicle_removal'
+      WHEN e.file_name LIKE 'Auth-EO-%' OR e.title LIKE '%Third Party Authorization%' THEN 'third_party_auth'
+      WHEN e.file_name LIKE 'WA-Fee-Agreement-%' OR e.title LIKE '%Broker Fee Agreement%' THEN 'fee_agreement'
+      -- Both title styles: the old one named after the form ("Auto Coverage
+      -- Recommendation"), and the current one named after the policy
+      -- ("CHINDRA DEVI — Personal auto — Application").
+      WHEN e.file_name LIKE 'EO-auto_cov-%'       OR e.title LIKE '%Auto Coverage%'
+        OR e.title LIKE '%Personal auto%'                     THEN 'auto_cov'
+      WHEN e.file_name LIKE 'EO-home_cov-%'       OR e.title LIKE '%Home%Coverage%'
+        OR e.title LIKE '%Homeowners%'                        THEN 'home_cov'
+      WHEN e.file_name LIKE 'EO-trucking_cov-%'   OR e.title LIKE '%Trucking Coverage%'
+        OR e.title LIKE '%Commercial auto%'                   THEN 'trucking_cov'
+      WHEN e.file_name LIKE 'EO-contractor_cov-%' OR e.title LIKE '%Contractor Coverage%'
+        OR e.title LIKE '%general liability%'                 THEN 'contractor_cov'
+      WHEN e.file_name LIKE 'EO-vehicle_removal-%' OR e.title LIKE '%Vehicle Removal%' THEN 'vehicle_removal'
       ELSE 'unknown' END`;
 
-router.get('/unsaved', requireAuth, async (req, res) => {
-  // The window the saves were failing in. Overridable so the same check can be
-  // pointed at any stretch of time later.
-  const from = req.query.from || '2026-12-01T22:30:00Z';
-  const to   = req.query.to   || '2026-12-18T20:00:00Z';
-  try {
-    const { rows } = await db.query(
-      `SELECT e.id, e.public_id, e.title, e.agent_name, e.created_at, e.file_name,
-              e.insured_name, e.policy_number, octet_length(e.file_bytes) AS pdf_bytes_len,
-              ${KIND_FROM_FILE} AS form_type
-         FROM envelopes e
-        WHERE e.created_at >= $1 AND e.created_at < $2
-          AND ${FORM_FILE}
-          AND NOT EXISTS (
-            SELECT 1 FROM submissions s
-             WHERE s.submitted_at BETWEEN e.created_at - INTERVAL '20 minutes'
-                                      AND e.created_at + INTERVAL '20 minutes'
-               AND (
-                 (e.insured_name IS NOT NULL AND s.client_name IS NOT NULL
-                   AND upper(btrim(s.client_name)) = upper(btrim(e.insured_name)))
-                 OR (e.insured_name IS NULL)
-               ))
-        ORDER BY e.created_at`, [from, to]);
+/* Who the request was for, when nobody filled the insured name in.
+   The portal writes the client into the file name and into the title, so the
+   name is usually still there to be read. */
+const CLIENT_GUESS = `COALESCE(
+    NULLIF(btrim(e.insured_name), ''),
+    NULLIF(btrim(split_part(e.title, ' — ', 1)), ''),
+    NULLIF(btrim(split_part(e.title, ' - ', 1)), '')
+  )`;
 
+/* Whether a submission for this request already exists.
+ *
+ * Matched on the client, or on the policy number, within twenty minutes of
+ * the request being made. It used to also count "the request has no insured
+ * name" as a match, which made any submission in that window match ANY
+ * nameless request, and quietly dropped those requests from the list. A
+ * request we cannot name is now reported rather than assumed saved: a name
+ * on the list that turns out to be fine costs a moment, and one missing from
+ * it costs a record.
+ */
+const ALREADY_SAVED = `EXISTS (
+    SELECT 1 FROM submissions s
+     WHERE s.submitted_at BETWEEN e.created_at - INTERVAL '20 minutes'
+                              AND e.created_at + INTERVAL '20 minutes'
+       AND (
+         (${CLIENT_GUESS} IS NOT NULL AND s.client_name IS NOT NULL
+            AND upper(btrim(s.client_name)) = upper(${CLIENT_GUESS}))
+         OR (NULLIF(btrim(e.policy_number), '') IS NOT NULL AND s.policy_number IS NOT NULL
+            AND upper(btrim(s.policy_number)) = upper(btrim(e.policy_number)))
+       ))`;
+
+const ALREADY_REBUILT = `EXISTS (
+    SELECT 1 FROM submissions s WHERE s.form_data->>'rebuiltFromEnvelope' = e.public_id)`;
+
+const ENVELOPE_AUDIT = `
+  SELECT e.id, e.public_id, e.title, e.agent_id, e.agent_name, e.created_at, e.file_name,
+         e.insured_name, e.policy_number, octet_length(e.file_bytes) AS pdf_bytes_len,
+         ${CLIENT_GUESS} AS client,
+         ${KIND_FROM_FILE} AS form_type,
+         ${FORM_FILE} AS looks_like_a_form,
+         ${ALREADY_SAVED} AS already_saved,
+         ${ALREADY_REBUILT} AS already_rebuilt
+    FROM envelopes e
+   WHERE e.created_at >= $1 AND e.created_at < $2`;
+
+const WINDOW_FROM = '2026-12-01T22:30:00Z';
+const WINDOW_TO   = '2026-12-18T20:00:00Z';
+
+router.get('/unsaved', requireAuth, async (req, res) => {
+  const from = req.query.from || WINDOW_FROM;
+  const to   = req.query.to   || WINDOW_TO;
+  try {
+    const { rows } = await db.query(`${ENVELOPE_AUDIT} ORDER BY e.created_at`, [from, to]);
+    const missing = rows.filter((r) => r.looks_like_a_form && !r.already_saved && !r.already_rebuilt);
     const { rows: saved } = await db.query(
       `SELECT COUNT(*)::int AS n FROM submissions WHERE submitted_at >= $1 AND submitted_at < $2`,
       [from, to]);
-    const { rows: sent } = await db.query(
-      `SELECT COUNT(*)::int AS n FROM envelopes e
-        WHERE e.created_at >= $1 AND e.created_at < $2 AND ${FORM_FILE}`, [from, to]);
-
     res.json({
       window: { from, to },
-      formsSentForSignature: sent[0].n,
+      signatureRequestsInWindow: rows.length,
       submissionsSavedInWindow: saved[0].n,
-      missing: rows,
+      missing,
+      // Every request in the window and what was concluded about it, so a
+      // request that is not on the list can be seen rather than wondered about.
+      all: req.query.all === '1' ? rows.map((r) => ({
+        public_id: r.public_id, title: r.title, file_name: r.file_name,
+        client: r.client, created_at: r.created_at, form_type: r.form_type,
+        looks_like_a_form: r.looks_like_a_form,
+        already_saved: r.already_saved, already_rebuilt: r.already_rebuilt,
+        verdict: !r.looks_like_a_form ? 'not built from a form here'
+               : r.already_rebuilt ? 'already rebuilt'
+               : r.already_saved ? 'a submission for it already exists'
+               : 'never saved',
+      })) : undefined,
       note: 'A form saved with Download PDF rather than sent for signature left no '
           + 'record anywhere and cannot be listed here.',
     });
@@ -162,43 +223,27 @@ router.get('/unsaved', requireAuth, async (req, res) => {
  * acknowledgments ticked. That only ever existed in the save that failed, and
  * nothing here can invent it.
  *
- * So a rebuilt row says it is one. It carries the envelope it came from, so
+ * So a rebuilt row says it is one. It carries the request it came from, so
  * anyone reading the record later can see where it came from and why it is
- * thinner than its neighbours, rather than finding a submission that looks
- * original and is missing half its contents.
+ * thinner than its neighbours.
  *
  * Adding only. Nothing is overwritten, and a row already rebuilt is skipped,
  * so running it twice does nothing the second time.
  */
 router.post('/rebuild-unsaved', requireAuth, async (req, res) => {
-  const from = req.body.from || '2026-12-01T22:30:00Z';
-  const to   = req.body.to   || '2026-12-18T20:00:00Z';
+  const from = req.body.from || WINDOW_FROM;
+  const to   = req.body.to   || WINDOW_TO;
   try {
-    const { rows } = await db.query(
-      `SELECT e.id, e.public_id, e.title, e.agent_id, e.agent_name, e.created_at,
-              e.file_name, e.file_bytes, e.insured_name, e.policy_number,
-              ${KIND_FROM_FILE} AS form_type
-         FROM envelopes e
-        WHERE e.created_at >= $1 AND e.created_at < $2
-          AND ${FORM_FILE}
-          AND NOT EXISTS (
-            SELECT 1 FROM submissions s
-             WHERE s.form_data->>'rebuiltFromEnvelope' = e.public_id)
-          AND NOT EXISTS (
-            SELECT 1 FROM submissions s
-             WHERE s.submitted_at BETWEEN e.created_at - INTERVAL '20 minutes'
-                                      AND e.created_at + INTERVAL '20 minutes'
-               AND (
-                 (e.insured_name IS NOT NULL AND s.client_name IS NOT NULL
-                   AND upper(btrim(s.client_name)) = upper(btrim(e.insured_name)))
-                 OR (e.insured_name IS NULL)
-               ))
-        ORDER BY e.created_at`, [from, to]);
+    const { rows: all } = await db.query(
+      `${ENVELOPE_AUDIT} AND e.file_bytes IS NOT NULL ORDER BY e.created_at`, [from, to]);
+    const todo = all.filter((r) => r.looks_like_a_form && !r.already_saved && !r.already_rebuilt);
 
     const made = [];
-    for (const e of rows) {
+    for (const e of todo) {
+      const { rows: bytes } = await db.query(
+        'SELECT file_bytes FROM envelopes WHERE id = $1', [e.id]);
       const payload = {
-        clientName: e.insured_name || null,
+        clientName: e.client || null,
         policyNumber: e.policy_number || null,
         coverages: [],
         agentName: e.agent_name || null,
@@ -214,9 +259,9 @@ router.post('/rebuild-unsaved', requireAuth, async (req, res) => {
             form_data, pdf_bytes, submitted_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
         [e.form_type === 'unknown' ? 'auto_cov' : e.form_type, e.agent_id, e.agent_name,
-         e.insured_name, e.policy_number, payload, e.file_bytes, e.created_at]);
+         e.client, e.policy_number, payload, bytes[0].file_bytes, e.created_at]);
       made.push({ submissionId: ins[0].id, fromEnvelope: e.public_id,
-                  client: e.insured_name, formType: e.form_type, at: e.created_at });
+                  client: e.client, formType: e.form_type, at: e.created_at });
     }
     res.json({ success: true, rebuilt: made.length, records: made });
   } catch (err) {

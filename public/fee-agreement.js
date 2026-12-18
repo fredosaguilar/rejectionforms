@@ -641,7 +641,9 @@ window.submitFeeAgreement = async function(mode){
     try{
       var r=await fetch('/api/forms/submit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       var d=await r.json();
-      if(r.ok&&d.success){ showT(got+' & saved as EO-'+d.submissionId,'success'); if(typeof loadHistory==='function') loadHistory(); }
+      if(r.ok&&d.success){
+        if(toEsign && typeof window.esignNoteSubmission==='function') window.esignNoteSubmission(d.submissionId);
+        showT(got+' & saved as EO-'+d.submissionId,'success'); if(typeof loadHistory==='function') loadHistory(); }
       else showT(got+', but save failed: '+(d.error||'unknown error'),'error');
     }catch(e){ showT(got+', but save failed: '+e.message,'error'); }
   }catch(e){ showT('PDF error: '+e.message,'error'); console.error(e); }

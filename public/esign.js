@@ -1197,6 +1197,7 @@ async function saveDraftAndExit(btn){
       fd.append('signAtOnce', signAtOnce() ? '1' : '');
       fd.append('policyState', policyState());
       fd.append('formKinds', Object.keys(attachedKinds).join(','));
+      fd.append('sourceSubmissions', attachedSubmissions.join(','));
       fd.append('feeAgreementWaived', feeAgreementWaived() ? '1' : '');
       fd.append('insuredName', esFiling().insuredName);
       fd.append('policyNumber', esFiling().policyNumber);
@@ -1461,6 +1462,7 @@ document.getElementById('es-send').addEventListener('click', async function(){
     fd.append('signAtOnce', signAtOnce() ? '1' : '');
     fd.append('policyState', policyState());
     fd.append('formKinds', Object.keys(attachedKinds).join(','));
+    fd.append('sourceSubmissions', attachedSubmissions.join(','));
     fd.append('feeAgreementWaived', feeAgreementWaived() ? '1' : '');
     fd.append('insuredName', esFiling().insuredName);
     fd.append('policyNumber', esFiling().policyNumber);
@@ -1494,6 +1496,7 @@ function resetForm(){
   if(files.length) try { localStorage.removeItem(localFieldKey()); } catch(_) {}
   resumeId = null;
   attachedKinds = {};
+  attachedSubmissions = [];
   var waived = document.getElementById('es-fee-waived');
   if(waived) waived.checked = false;
   var stateEl = document.getElementById('es-state');
@@ -1595,6 +1598,7 @@ var EVENT_WORDS = {
   created: 'Created', sent: 'Sent', reminded: 'Reminder sent', viewed: 'Opened the document',
   consented: 'Consented to electronic records', signed: 'Signed', declined: 'Declined',
   completed: 'Completed', voided: 'Voided', recalled: 'Recalled', downloaded: 'Downloaded',
+  filed_in_hawksoft: 'Filed in HawkSoft — archived, and the forms behind it cleared',
   recipients_changed: 'Recipients changed', draft_saved: 'Saved as a draft',
   agency_copy_sent: 'Copy sent to the agency',
   send_failed: 'Delivery failed',
@@ -1803,6 +1807,34 @@ async function onRecipients(e){
 }
 
 /* Pulls a sent request back. Destructive enough to say so plainly first. */
+/* Filing a signed document in HawkSoft.
+ *
+ * It puts the request away and clears the forms it was built from, which the
+ * signed document supersedes. That removes records, so it says exactly what
+ * will go before it goes, and the signed document itself is kept. */
+async function onHawksoft(e){
+  e.preventDefault();
+  var btn = this, id = btn.dataset.id, title = btn.dataset.title || 'this request';
+  if(!confirm('Mark "' + title + '" as added on HawkSoft?\n\n' +
+    'The signed document is archived here and stays downloadable. The saved forms ' +
+    'this request was built from are cleared, since the signed document replaces them.\n\n' +
+    'This cannot be undone.')) return;
+  var was = btn.textContent; btn.disabled = true; btn.textContent = 'Filing…';
+  try {
+    var r = await fetch('/api/esign/envelopes/' + id + '/hawksoft', { method: 'POST' });
+    var d = await r.json();
+    if(!r.ok || !d.success) throw new Error(d.error || 'unknown error');
+    showT(d.cleared
+      ? 'Filed on HawkSoft · archived · ' + d.cleared + ' saved form' + (d.cleared === 1 ? '' : 's') + ' cleared'
+      : 'Filed on HawkSoft · archived · ' + (d.note || 'no saved forms were linked to it'), 'success');
+    loadList();
+    if(typeof loadHistory === 'function') loadHistory();
+  } catch(err){
+    showT('Could not file it: ' + err.message, 'error');
+    btn.disabled = false; btn.textContent = was;
+  }
+}
+
 async function onRecall(e){
   e.preventDefault();
   var btn = this, id = btn.dataset.id, title = btn.dataset.title;
@@ -1918,6 +1950,20 @@ async function loadList(){
           'title="Stop the links that were sent and edit this request">Recall</button>'
         : '';
 
+      /* Filing a signed document in HawkSoft is the end of its life here: it
+         puts the request away and clears the forms it was built from, which
+         the signed document supersedes. Offered only once it is fully signed,
+         and only once. */
+      var hawk = e.status === 'completed' && !e.hawksoft_at
+        ? '<button class="es-link es-act" data-act="hawksoft" data-id="' + e.id +
+          '" data-title="' + esc(e.title) + '" type="button" ' +
+          'title="File it in HawkSoft: archives this request and clears the forms behind it">' +
+          'Added on HawkSoft</button>'
+        : (e.hawksoft_at
+            ? '<span class="es-link" title="Filed by ' + esc(e.hawksoft_by || 'the agency') + '" ' +
+              'style="color:var(--ok)">On HawkSoft ' + esc(when(e.hawksoft_at)) + '</span>'
+            : '');
+
       // History applies to anything that has been out: a draft has nothing to
       // show beyond its own creation.
       var hist = e.status === 'draft' ? ''
@@ -1925,7 +1971,7 @@ async function loadList(){
           '" data-title="' + esc(e.title) + '" type="button" ' +
           'title="Who opened it, when, and everything else on the record">History</button>';
 
-      var actions = cont + hist + people +
+      var actions = cont + hawk + hist + people +
         (canResend ? '<button class="es-link es-act" data-act="resend" data-id="' + e.id + '" type="button">' +
                      (e.status === 'draft' ? 'Send' : 'Resend') + '</button>' : '') + rem + recall +
         '<button class="es-link es-act es-danger" data-act="delete" data-id="' + e.id +
@@ -1951,7 +1997,8 @@ async function loadList(){
         b.dataset.act === 'continue' ? onContinue :
         b.dataset.act === 'history'  ? onHistory :
         b.dataset.act === 'people'   ? onRecipients :
-        b.dataset.act === 'recall'   ? onRecall : onDelete);
+        b.dataset.act === 'recall'   ? onRecall :
+        b.dataset.act === 'hawksoft' ? onHawksoft : onDelete);
     });
   } catch(e){
     // A raw driver error ("connect ECONNREFUSED 127.0.0.1:5432") tells an agent
@@ -1984,6 +2031,14 @@ var cameFrom = 'auto';           // the form panel the last attachment came from
    elsewhere in the portal are in here: a PDF chosen from disk could be
    anything, and guessing would be worse than not knowing. */
 var attachedKinds = {};
+/* The saved submissions this request was built from. The form tells us its id
+   once the save comes back, which is after the PDF was handed over, so it is
+   registered separately rather than carried with the attachment. Filing the
+   signed document later clears these, and only these. */
+var attachedSubmissions = [];
+window.esignNoteSubmission = function(id){
+  if(id && attachedSubmissions.indexOf(id) < 0) attachedSubmissions.push(id);
+};
 /* What a signature request is called at the end of its name. The request is
    the packet that goes with an application, not any one form in it, so every
    request built from the portal's forms is named the same way. */
