@@ -85,6 +85,75 @@ router.get('/:id/pdf', requireAuth, async (req, res) => {
   }
 });
 
+/* Forms that went out for signature but were never written down.
+ *
+ * Between the deploy that started keeping each submission's PDF and the one
+ * that made the column exist, every save failed while the signature request
+ * itself went out normally. The envelope is therefore the only surviving
+ * record of those forms, and it holds the PDF.
+ *
+ * An envelope only implies a missing submission if it was built from a form
+ * here rather than from a PDF someone chose off their desk, and the file name
+ * is what says which: the portal names what it builds. Anything else is left
+ * alone, because reporting a scanned application as a lost form would send
+ * somebody looking for a record that never existed.
+ */
+const FORM_FILE = `(e.file_name LIKE 'EO-%' OR e.file_name LIKE 'Auth-EO-%' OR e.file_name LIKE 'WA-Fee-Agreement-%')`;
+const KIND_FROM_FILE = `CASE
+      WHEN e.file_name LIKE 'Auth-EO-%'        THEN 'third_party_auth'
+      WHEN e.file_name LIKE 'WA-Fee-Agreement-%' THEN 'fee_agreement'
+      WHEN e.file_name LIKE 'EO-auto_cov-%'    THEN 'auto_cov'
+      WHEN e.file_name LIKE 'EO-home_cov-%'    THEN 'home_cov'
+      WHEN e.file_name LIKE 'EO-trucking_cov-%' THEN 'trucking_cov'
+      WHEN e.file_name LIKE 'EO-contractor_cov-%' THEN 'contractor_cov'
+      WHEN e.file_name LIKE 'EO-vehicle_removal-%' THEN 'vehicle_removal'
+      ELSE 'unknown' END`;
+
+router.get('/unsaved', requireAuth, async (req, res) => {
+  // The window the saves were failing in. Overridable so the same check can be
+  // pointed at any stretch of time later.
+  const from = req.query.from || '2026-12-01T22:30:00Z';
+  const to   = req.query.to   || '2026-12-18T20:00:00Z';
+  try {
+    const { rows } = await db.query(
+      `SELECT e.id, e.public_id, e.title, e.agent_name, e.created_at, e.file_name,
+              e.insured_name, e.policy_number, octet_length(e.file_bytes) AS pdf_bytes_len,
+              ${KIND_FROM_FILE} AS form_type
+         FROM envelopes e
+        WHERE e.created_at >= $1 AND e.created_at < $2
+          AND ${FORM_FILE}
+          AND NOT EXISTS (
+            SELECT 1 FROM submissions s
+             WHERE s.submitted_at BETWEEN e.created_at - INTERVAL '20 minutes'
+                                      AND e.created_at + INTERVAL '20 minutes'
+               AND (
+                 (e.insured_name IS NOT NULL AND s.client_name IS NOT NULL
+                   AND upper(btrim(s.client_name)) = upper(btrim(e.insured_name)))
+                 OR (e.insured_name IS NULL)
+               ))
+        ORDER BY e.created_at`, [from, to]);
+
+    const { rows: saved } = await db.query(
+      `SELECT COUNT(*)::int AS n FROM submissions WHERE submitted_at >= $1 AND submitted_at < $2`,
+      [from, to]);
+    const { rows: sent } = await db.query(
+      `SELECT COUNT(*)::int AS n FROM envelopes e
+        WHERE e.created_at >= $1 AND e.created_at < $2 AND ${FORM_FILE}`, [from, to]);
+
+    res.json({
+      window: { from, to },
+      formsSentForSignature: sent[0].n,
+      submissionsSavedInWindow: saved[0].n,
+      missing: rows,
+      note: 'A form saved with Download PDF rather than sent for signature left no '
+          + 'record anywhere and cannot be listed here.',
+    });
+  } catch (err) {
+    console.error('unsaved check:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 router.get('/history', requireAuth, async (req, res) => {
   const limit = Math.min(parseInt(req.query.limit) || 50, 200);
   const offset = parseInt(req.query.offset) || 0;
