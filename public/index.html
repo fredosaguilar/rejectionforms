@@ -499,6 +499,7 @@ textarea{resize:vertical;min-height:60px;line-height:1.5}
 
   <!-- History -->
   <div class="hist-panel">
+    <div id="hist-gap" hidden style="background:#fdf4e3;border:1px solid #e3c98a;border-radius:8px;padding:11px 13px;font-size:12.5px;color:#7a5410;margin-bottom:12px"></div>
     <div class="hist-title">
       <span>All saved submissions / Todos los envíos guardados</span>
       <input class="hist-search" id="hist-search" type="text" placeholder="Search client, policy…" oninput="loadHistory()">
@@ -1393,11 +1394,46 @@ async function loadHistory(){
       '</div></td></tr>').join('');
     tbody.querySelectorAll('[data-del]').forEach(b=>b.addEventListener('click',deleteSubmission));
     tbody.querySelectorAll('[data-esign]').forEach(b=>b.addEventListener('click',esignSubmission));
+    checkUnsavedForms();
   }catch(e){
     // Silence here used to mean a broken list looked like an empty one.
     const tbody=document.getElementById('hist-body');
     if(tbody)tbody.innerHTML='<tr><td colspan="7" style="color:#a32219;padding:14px 10px">Could not load submissions: '+esc(e.message)+'</td></tr>';
   }
+}
+
+/* Forms that went out for signature while saving was broken.
+ *
+ * For about a fortnight a column the save needed did not exist in the
+ * database, so every save failed while the signature request went out
+ * normally. Those forms are not in the table below; the signature request is
+ * the only place they survive, and it has the PDF. This says which ones, so
+ * the gap is a list rather than a suspicion. It shows nothing when there is
+ * nothing to show, and so disappears once the list is dealt with. */
+async function checkUnsavedForms(){
+  const box=document.getElementById('hist-gap');
+  if(!box) return;
+  try{
+    const r=await fetch('/api/forms/unsaved');
+    if(!r.ok) return;
+    const d=await r.json();
+    if(!d.missing||!d.missing.length){ box.hidden=true; return; }
+    const FL={third_party_auth:'Third Party Auth',fee_agreement:'Broker Fee Agreement',vehicle_removal:'Vehicle Removal E&O',auto_cov:'Auto Coverage',home_cov:'Home Coverage',trucking_cov:'Trucking Coverage',contractor_cov:'Contractor Coverage',unknown:'Form'};
+    box.innerHTML='<strong>'+d.missing.length+' form'+(d.missing.length===1?'':'s')+
+      ' went out for signature but were never saved here.</strong><br>'+
+      'A column the save needed was missing from the database between '+
+      new Date(d.window.from).toLocaleDateString()+' and '+new Date(d.window.to).toLocaleDateString()+
+      '. The signature requests are intact and still hold the documents; only the rows below are missing.'+
+      '<ul style="margin:9px 0 0;padding-left:18px">'+
+        d.missing.map(m=>'<li>'+esc(FL[m.form_type]||m.form_type)+' — <b>'+
+          esc(m.insured_name||m.title||'no client named')+'</b>'+
+          (m.policy_number?' · '+esc(m.policy_number):'')+
+          ' · '+new Date(m.created_at).toLocaleDateString()+
+          ' · sent by '+esc(m.agent_name||'—')+'</li>').join('')+
+      '</ul>'+
+      '<div style="margin-top:8px;color:#9a7a3a">'+esc(d.note)+'</div>';
+    box.hidden=false;
+  }catch(e){ /* a reconciliation note is not worth breaking the page over */ }
 }
 
 /* Sends a saved submission for signature.
