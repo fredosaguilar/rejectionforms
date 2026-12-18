@@ -166,9 +166,21 @@ async function buildSignedPdf({ envelope, recipients, events, fields = [] }) {
       try {
         const raw = String(f.value_png).replace(/^data:image\/png;base64,/, '');
         const img = await pdf.embedPng(Buffer.from(raw, 'base64'));
-        // Fit inside the box without distorting the drawn signature.
-        const scale = Math.min(w / img.width, h / img.height);
-        const dw = img.width * scale, dh = img.height * scale;
+        /* As large as fits the box, keeping its shape, but never larger than
+           it was actually signed.
+         *
+         * Fitting alone made the box decide the size: a careful little
+         * signature was blown up to fill whatever space the sender happened to
+         * draw, and the same hand came out a different size on every document.
+         * nat_w is how wide the signature was on the signer's own screen,
+         * relative to the page, so it can be honoured here. Mirrors
+         * signatureBox() in views/sign.html, which is what the signer was
+         * shown; change one, change the other. Older fields have no nat_w and
+         * keep the old fit-to-box behaviour. */
+        const aspect = img.width / img.height;
+        const fitW = Math.min(w, h * aspect);
+        const natW = Number(f.nat_w) > 0 ? Number(f.nat_w) * pw : fitW;
+        const dw = Math.min(fitW, natW), dh = dw / aspect;
         page.drawImage(img, { x: x + (w - dw) / 2, y: y + (h - dh) / 2, width: dw, height: dh });
       } catch (e) {
         page.drawText('[signature]', { x, y: y + 2, size: 8, font: helv, color: GREY });

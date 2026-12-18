@@ -323,8 +323,13 @@ function makePad(canvas, onDraw){
   canvas.addEventListener('touchstart', down, {passive:false}); canvas.addEventListener('touchmove', mv, {passive:false}); canvas.addEventListener('touchend', up);
   window.addEventListener('resize', size);
   var draws = [];
+  /* The trimmed ink, measured in the CSS pixels it was drawn in rather than in
+     canvas pixels, which are denser on a phone. This is the only record of how
+     big the signature actually was; everything downstream scales it. */
+  var lastInk = null;
   return {
     size: size,
+    ink: function(){ return lastInk; },
     onDraw: function(fn){ draws.push(fn); },
     has: function(){ return has; },
     /* The image is trimmed to the ink before it leaves here.
@@ -335,7 +340,11 @@ function makePad(canvas, onDraw){
        placed — so a signature that used a third of the pad came out a third
        of the size of its box, a small mark adrift in a large empty field. */
     data: function(){
-      if(!has) return canvas.toDataURL('image/png');
+      if(!has){
+        lastInk = { pxW: canvas.width, pxH: canvas.height,
+                    cssW: canvas.width / density, cssH: canvas.height / density };
+        return canvas.toDataURL('image/png');
+      }
       try {
         var w = canvas.width, h = canvas.height;
         var px = ctx.getImageData(0, 0, w, h).data;
@@ -356,11 +365,14 @@ function makePad(canvas, onDraw){
         left = Math.max(0, left - pad); top = Math.max(0, top - pad);
         right = Math.min(w - 1, right + pad); bot = Math.min(h - 1, bot + pad);
         var cw = right - left + 1, ch = bot - top + 1;
+        lastInk = { pxW: cw, pxH: ch, cssW: cw / density, cssH: ch / density };
         var out = document.createElement('canvas');
         out.width = cw; out.height = ch;
         out.getContext('2d').drawImage(canvas, left, top, cw, ch, 0, 0, cw, ch);
         return out.toDataURL('image/png');
       } catch(e){
+        lastInk = { pxW: canvas.width, pxH: canvas.height,
+                    cssW: canvas.width / density, cssH: canvas.height / density };
         return canvas.toDataURL('image/png');
       }
     },
@@ -709,6 +721,33 @@ function fitPrefilled(el){
 function renderFields(){
   if(!docRendered) return;
   document.querySelectorAll('.fl').forEach(function(l){ l.innerHTML = ''; });
+/* How wide the signature is, as a fraction of the page it is going onto,
+   at the size it was actually drawn.
+ *
+ * The pad and the page are both on the same screen, so the ratio between them
+ * is a real measurement and survives the trip to a server that has no screen.
+ * Without it the only size information left is the field box, and a signature
+ * then comes out whatever size the box happens to be: sign a careful little
+ * signature, get it blown up to fill the line. */
+function naturalWidthFraction(f, ink){
+  if(!ink || !ink.cssW) return null;
+  var pg = document.querySelector('.pg[data-page="' + f.page + '"]');
+  var layer = pg && pg.querySelector('.fl');
+  var pageCss = layer ? layer.getBoundingClientRect().width : 0;
+  if(!pageCss) return null;
+  return Math.max(0.001, Math.min(1, ink.cssW / pageCss));
+}
+
+/* The one rule for how big a signature is drawn, used here and mirrored on the
+   server (services/esign.js). As large as fits the box, keeping its shape, but
+   never larger than it was actually signed. Change one, change the other. */
+function signatureBox(natW, aspect, boxW, boxH, pageW){
+  var fitW = Math.min(boxW, boxH * aspect);
+  var maxW = (natW > 0 && pageW > 0) ? natW * pageW : fitW;
+  var wgt = Math.min(fitW, maxW);
+  return { w: wgt, h: wgt / aspect };
+}
+
   var LABEL = { signature:L.lblSign, initials:L.lblInit, date:L.lblDate, checkbox:L.lblCheckbox, text:L.lblText,
                 printed_name:L.lblPrinted };
   var GUIDE = { signature:L.guideSign, initials:L.guideInitial, date:L.guideDate, checkbox:L.guideCheckbox, text:L.guideText };
@@ -730,7 +769,17 @@ function renderFields(){
 
     if(v && v.valuePng){
       el.className = 'fb done';
-      el.innerHTML = '<img alt="signature" src="' + v.valuePng + '">';
+      var im = new Image();
+      im.alt = 'signature';
+      im.onload = function(){
+        var d = signatureBox(v.natW || 0, (im.naturalWidth || 1) / (im.naturalHeight || 1),
+                             f.w * r.width, f.h * r.height, r.width);
+        im.style.width = d.w + 'px';
+        im.style.height = d.h + 'px';
+      };
+      im.src = v.valuePng;
+      el.innerHTML = '';
+      el.appendChild(im);
     } else if(v && v.value){
       el.className = 'fb done';
       el.textContent = f.type === 'checkbox' ? '✓' : v.value;
@@ -777,7 +826,8 @@ function renderFields(){
             SIGN_STAGE = 'capture'; setStep(3); sizePad();
             return;
           }
-          values[f.id] = { id: f.id, valuePng: padMain.data() };
+          var png = padMain.data(), ink = padMain.ink();
+          values[f.id] = { id: f.id, valuePng: png, natW: naturalWidthFraction(f, ink) };
         }
         renderFields(); focusNextRequired();
       });

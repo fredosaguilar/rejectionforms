@@ -32,6 +32,12 @@ CREATE TABLE IF NOT EXISTS envelopes (
 -- both only ever used to name the file a signed copy is saved under: a signed
 -- PDF that lands in a download folder as the name of the file somebody
 -- happened to upload is a signed PDF nobody can find again.
+-- How wide the signature was actually drawn, as a fraction of the page width.
+-- Measured on the signer's screen, where the pad and the page are both
+-- visible, because the server has no screen to measure. Without it a
+-- signature is stamped at whatever size the field box happens to be.
+ALTER TABLE envelope_fields ADD COLUMN IF NOT EXISTS nat_w REAL;
+
 ALTER TABLE envelopes ADD COLUMN IF NOT EXISTS insured_name  TEXT;
 ALTER TABLE envelopes ADD COLUMN IF NOT EXISTS policy_number TEXT;
 
