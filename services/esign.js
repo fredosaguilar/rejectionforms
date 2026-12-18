@@ -320,7 +320,8 @@ async function buildSignedPdf({ envelope, recipients, events, fields = [] }) {
     certRoom(62);
     cert.drawText(`${r.name} <${r.email}>`, { x: 48, y: cy, size: 9, font: bold, color: INK });
     cy -= 12;
-    cert.drawText(`status ${r.status}  ·  consented ${fmt(r.consent_at)}  ·  signed ${fmt(r.signed_at)}`, {
+    cert.drawText(`status ${r.status}  ·  signature ${r.signature_mode === 'typed' ? 'typed' : 'drawn'}` +
+      `  ·  consented ${fmt(r.consent_at)}  ·  signed ${fmt(r.signed_at)}`, {
       x: 48, y: cy, size: 8, font: helv, color: GREY,
     });
     cy -= 11;

@@ -29,15 +29,20 @@ function logEvent(envelopeId, event, req, extra = {}) {
 }
 
 /* Everyone on this envelope who still owes a signature. */
+/* Who should be holding a link right now.
+   Normally that is whoever is next in the order, one step at a time. Where the
+   sender said the order does not matter, it is everyone still to sign, so the
+   links all go out together and nobody waits on anybody. */
 function pendingRecipients(envelopeId) {
   return db.query(
-    `SELECT * FROM envelope_recipients
-      WHERE envelope_id = $1 AND status IN ('pending','viewed')
-        AND routing_order = (
+    `SELECT r.* FROM envelope_recipients r
+       JOIN envelopes e ON e.id = r.envelope_id
+      WHERE r.envelope_id = $1 AND r.status IN ('pending','viewed')
+        AND (e.signing_order = 'parallel' OR r.routing_order = (
           SELECT MIN(routing_order) FROM envelope_recipients
           WHERE envelope_id = $1 AND status IN ('pending','viewed')
-        )
-      ORDER BY routing_order, id`, [envelopeId]).then((r) => r.rows);
+        ))
+      ORDER BY r.routing_order, r.id`, [envelopeId]).then((r) => r.rows);
 }
 
 /* Issues a fresh token per recipient and delivers the link on the channels

@@ -38,6 +38,16 @@ CREATE TABLE IF NOT EXISTS envelopes (
 -- signature is stamped at whatever size the field box happens to be.
 ALTER TABLE envelope_fields ADD COLUMN IF NOT EXISTS nat_w REAL;
 
+-- Whether the signature was drawn by hand or typed and set in a script face.
+-- Both are the signer's electronic signature; the certificate says which,
+-- because a record of how a signature was made is part of the record.
+ALTER TABLE envelope_recipients ADD COLUMN IF NOT EXISTS signature_mode TEXT;
+
+-- 'parallel' where the recipients may sign in any order, so every link goes
+-- out at once. Null or anything else keeps the original behaviour, where each
+-- signer waits for the one above them.
+ALTER TABLE envelopes ADD COLUMN IF NOT EXISTS signing_order TEXT;
+
 ALTER TABLE envelopes ADD COLUMN IF NOT EXISTS insured_name  TEXT;
 ALTER TABLE envelopes ADD COLUMN IF NOT EXISTS policy_number TEXT;
 
