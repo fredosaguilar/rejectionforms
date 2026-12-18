@@ -242,7 +242,7 @@ router.get('/envelopes/:id', requireAuth, async (req, res) => {
   try {
     const { rows } = await db.query(
       `SELECT id, public_id, title, message, status, file_name, file_sha256,
-              signed_sha256, agent_name, insured_name, policy_number, signing_order,
+              signed_sha256, agent_name, insured_name, policy_number, signing_order, policy_state,
               created_at, sent_at, completed_at,
               voided_at, void_reason
          FROM envelopes WHERE id = $1`, [req.params.id]);
@@ -351,6 +351,20 @@ function sendPdf(res, bytes, name, asAttachment) {
 }
 
 /* Kept for the completion emails, which name the attachment the same way. */
+/* Washington requires the broker fee to be disclosed and agreed in writing
+   before it is charged. A WA policy going out for signature with a coverage
+   form and no fee agreement is the case that rule exists for, so it is
+   refused here as well as on the page: a check only the browser makes is a
+   suggestion. Only the forms the portal built are counted; an uploaded PDF
+   could be anything. A fee agreement signed earlier is waived explicitly, and
+   the waiver is recorded against the envelope. */
+function feeAgreementMissing(body) {
+  const state = String(body.policyState || '').trim().toUpperCase();
+  const kinds = String(body.formKinds || '').split(',').map((k) => k.trim()).filter(Boolean);
+  const waived = body.feeAgreementWaived === '1' || body.feeAgreementWaived === true;
+  return state === 'WA' && kinds.includes('coverage') && !kinds.includes('fee') && !waived;
+}
+
 function signedFileName(env) {
   return typeof env === 'string'
     ? pdfFileName({ title: env }, { signed: true })
@@ -391,6 +405,11 @@ router.post('/envelopes', requireAuth, upload.array('document', 12), async (req,
     } catch {
       return res.status(400).json({ error: 'Recipients could not be read' });
     }
+    if (feeAgreementMissing(req.body)) {
+      return res.status(400).json({
+        error: 'A Washington policy has to go out with its broker fee agreement. ' +
+               'Add one from the Fee Agreement tab, or mark that the client has already signed one.' });
+    }
     const parsedRcpts = parseRecipients(recipients);
     if (parsedRcpts.error) return res.status(400).json({ error: parsedRcpts.error });
     recipients = parsedRcpts.recipients;
@@ -415,14 +434,17 @@ router.post('/envelopes', requireAuth, upload.array('document', 12), async (req,
     const { rows } = await db.query(
       `INSERT INTO envelopes (public_id, agent_id, agent_name, agent_email, title, message,
                               insured_name, policy_number, signing_order,
+                              policy_state, form_kinds,
                               file_name, file_mime, file_bytes, file_sha256, language, reminders_enabled)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,TRUE) RETURNING id, public_id`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,TRUE) RETURNING id, public_id`,
       [publicId(), req.session.agentId, req.session.agentName, req.session.email,
        title, (req.body.message || '').trim() || null,
        (req.body.insuredName || '').trim().slice(0, 120) || null,
        (req.body.policyNumber || '').trim().slice(0, 60) || null,
        // Only ever parallel with more than one recipient to be parallel with.
        (req.body.signAtOnce && recipients.length > 1) ? 'parallel' : 'sequential',
+       String(req.body.policyState || '').trim().toUpperCase().slice(0, 2) || null,
+       String(req.body.formKinds || '').trim().slice(0, 120) || null,
        fileName, 'application/pdf', merged, sha256(merged), language]
     );
     const envelope = rows[0];
@@ -472,6 +494,18 @@ router.post('/envelopes', requireAuth, upload.array('document', 12), async (req,
                 sources: uploads.map((f) => f.originalname) },
     });
 
+    // Saying a fee agreement was already signed is a statement about this
+    // policy, so it belongs in the envelope's own record rather than only in
+    // the sender's memory.
+    const state = String(req.body.policyState || '').trim().toUpperCase();
+    const kinds = String(req.body.formKinds || '');
+    if (state === 'WA' && kinds.includes('coverage') && !kinds.includes('fee')) {
+      await logEvent(envelope.id, 'fee_agreement_waived', req, {
+        actor: req.session.agentName,
+        detail: { policyState: state, reason: 'already signed for this policy' },
+      });
+    }
+
     res.json({ success: true, envelopeId: envelope.id, publicId: envelope.public_id,
                recipients: issued.map(({ token, ...r }) => r) , tokens: issued.map(i => ({ email: i.email, token: i.token })) });
   } catch (e) {
@@ -518,9 +552,11 @@ router.put('/envelopes/:id/draft', requireAuth, async (req, res) => {
     await client.query('BEGIN');
     if (title) await client.query(`UPDATE envelopes SET title = $2 WHERE id = $1`, [req.params.id, title]);
     await client.query(
-      `UPDATE envelopes SET insured_name = $2, policy_number = $3, signing_order = $4 WHERE id = $1`,
+      `UPDATE envelopes SET insured_name = $2, policy_number = $3, signing_order = $4,
+                            policy_state = $5 WHERE id = $1`,
       [req.params.id, insured, policy,
-       (req.body.signAtOnce && recipients.length > 1) ? 'parallel' : 'sequential']);
+       (req.body.signAtOnce && recipients.length > 1) ? 'parallel' : 'sequential',
+       String(req.body.policyState || '').trim().toUpperCase().slice(0, 2) || null]);
     // Deleting the recipients cascades their fields, so both are rebuilt here.
     await client.query(`DELETE FROM envelope_recipients WHERE envelope_id = $1`, [req.params.id]);
 
