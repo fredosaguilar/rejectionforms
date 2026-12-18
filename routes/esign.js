@@ -1053,10 +1053,14 @@ pub.post('/:token/sign', async (req, res) => {
         if (!v) continue;
         const png = String(v.valuePng || '').startsWith('data:image/png;base64,') ? v.valuePng : null;
         const val = png ? null : String(v.value || '').slice(0, MAX_FIELD_TEXT);
+        // How wide it was drawn, relative to the page. Only meaningful for an
+        // image, and only trusted inside its own range.
+        const nat = png && Number.isFinite(Number(v.natW)) && Number(v.natW) > 0
+          ? Math.min(1, Number(v.natW)) : null;
         await db.query(
-          `UPDATE envelope_fields SET value = $2, value_png = $3, filled_at = NOW()
+          `UPDATE envelope_fields SET value = $2, value_png = $3, nat_w = $5, filled_at = NOW()
             WHERE id = $1 AND recipient_id = $4`,
-          [f.id, val, png, r.id]);
+          [f.id, val, png, r.id, nat]);
       }
     }
 
