@@ -1296,7 +1296,10 @@ async function submitForm(formType,prefix,mode){
     try{
       const saveResp=await fetch('/api/forms/submit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(savePayload)});
       const saveData=await saveResp.json();
-      if(saveResp.ok&&saveData.success){if(!toEsign)showT(got+' & saved as EO-'+saveData.submissionId,'success');loadHistory();}
+      // Confirmed on both paths. Sending for signature used to say only that
+      // the form had joined the request, so a save that failed behind it
+      // looked like success, which is how a broken save went unnoticed.
+      if(saveResp.ok&&saveData.success){showT(got+' & saved as EO-'+saveData.submissionId,'success');loadHistory();}
       else{showT(got+', but save failed: '+(saveData.error||'unknown error'),'error');}
     }catch(saveErr){showT(got+', but save failed: '+saveErr.message,'error');}
   }catch(e){showT('PDF error: '+e.message,'error');}
