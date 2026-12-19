@@ -232,6 +232,48 @@ function agencyCopy({ title, fileName, signers, envelopeId, completedAt }) {
     </p>`);
 }
 
+/* To the agent who sent it: this is still unsigned.
+ *
+ * Two tempers. For the first week it is a nudge — the client has probably not
+ * got to it. After a week it is a warning, because a document that has sat
+ * unsigned that long usually needs the agent to ring somebody rather than
+ * wait, and because an agency fee cannot be charged on an agreement nobody
+ * signed. The tone is the only thing that changes; both say the same facts.
+ */
+function unsignedNotice({ agentName, title, clientNames, days, sentAt, url, stage, warningCount }) {
+  const warn = stage === 'warning';
+  const waiting = (clientNames || []).join(', ') || 'the signer';
+  return shell(`
+    <p style="margin:0 0 14px;font-size:14px">${esc(agentName || 'Hello')},</p>
+    <p style="margin:0 0 14px;font-size:14px">
+      <strong>${esc(title)}</strong> has been waiting
+      <strong>${esc(String(days))} day${days === 1 ? '' : 's'}</strong> without being signed.
+    </p>
+    <table style="margin:0 0 16px;border-collapse:collapse;font-size:13px">
+      <tr><td style="padding:3px 12px 3px 0;color:#6b6560">Waiting on</td><td style="padding:3px 0">${esc(waiting)}</td></tr>
+      <tr><td style="padding:3px 12px 3px 0;color:#6b6560">Sent</td><td style="padding:3px 0">${esc(sentAt || '')}</td></tr>
+    </table>
+    ${warn ? `<div style="background:#fdf4e3;border:1px solid #e3c98a;border-radius:6px;padding:12px 14px;margin:0 0 16px">
+      <p style="margin:0;font-size:13px;color:#7a5410">
+        <strong>Over a week.</strong> This is unlikely to sign itself now. Ring the client, or
+        recall the request and send it again. An agency fee cannot be charged on an agreement
+        that was never signed.${warningCount ? ` This is warning ${esc(String(warningCount))} on this document.` : ''}
+      </p></div>`
+    : `<p style="margin:0 0 16px;font-size:13px;color:#6b6560">
+        The signer is being reminded automatically. This note is so you know it is still open.
+      </p>`}
+    ${url ? `<p style="margin:0 0 16px"><a href="${esc(url)}" style="background:#1a4a4a;color:#fff;
+      text-decoration:none;padding:10px 18px;border-radius:6px;font-size:13px;display:inline-block">
+      Open the signature requests</a></p>` : ''}
+    <p style="margin:0;font-size:11.5px;color:#6b6560">
+      Sent because the document is still out for signature. It stops when the document is signed,
+      recalled or voided.
+    </p>`, { eyebrow: warn ? 'Unsigned — over a week' : 'Still unsigned',
+      // This goes to the agent and carries no signing link, so the usual
+      // warning about not forwarding one would be nonsense here.
+      foot: '' });
+}
+
 function completedNotice({ recipientName, title, url, lang }) {
   const c = copy(lang);
   return shellL(`
@@ -335,6 +377,7 @@ function paymentAgencyCopy({ clientName, receiptNo, amount, description, method,
 }
 
 module.exports = {
+  unsignedNotice,
   send, signingRequest, completedNotice, agencyCopy, esc, copy, status, fromAddress,
   paymentRequest, paymentReceipt, paymentAgencyCopy, payCopy,
 };

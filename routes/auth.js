@@ -39,7 +39,15 @@ router.post('/logout', (req, res) => {
 
 // GET /admin/agents  — list agents
 router.get('/admin/agents', requireAuth, requireAdmin, async (req, res) => {
-  const { rows } = await db.query('SELECT id, name, email, role, active, created_at FROM agents ORDER BY created_at DESC');
+  // warning_count is the running tally of documents that went a week unsigned
+  // under this agent; chasing is how many are being chased right now.
+  const { rows } = await db.query(
+    `SELECT a.id, a.name, a.email, a.role, a.active, a.created_at,
+            a.warning_count, a.warning_last_at,
+            (SELECT COUNT(*) FROM envelopes e
+              WHERE e.agent_id = a.id AND e.status = 'sent' AND e.archived_at IS NULL
+                AND e.agent_nudge_count > 0) AS chasing
+       FROM agents a ORDER BY a.created_at DESC`);
   res.send(agentsPage(rows, req.session));
 });
 
@@ -107,6 +115,22 @@ button:hover{opacity:0.88}
 </body></html>`;
 }
 
+/* The warning tally, with the two things that tell you whether it still
+   matters: when the last one was, and how many documents are being chased now.
+   A high count and nothing being chased is a bad month that is over; a high
+   count and three in flight is a habit. */
+function warningCell(a) {
+  const n = Number(a.warning_count || 0);
+  const chasing = Number(a.chasing || 0);
+  const colour = n === 0 ? '#6b6560' : n < 5 ? '#b45309' : '#dc2626';
+  const when = a.warning_last_at
+    ? `<div style="font-size:11px;color:#8a837c">last ${new Date(a.warning_last_at).toLocaleDateString()}</div>`
+    : '';
+  const now = chasing
+    ? `<div style="font-size:11px;color:#8a837c">${chasing} being chased</div>` : '';
+  return `<span style="font-weight:600;color:${colour}">${n}</span>${when}${now}`;
+}
+
 function agentsPage(agents, session) {
   const rows = agents.map(a => `
     <tr>
@@ -114,6 +138,7 @@ function agentsPage(agents, session) {
       <td><span style="padding:2px 8px;border-radius:20px;font-size:11px;background:${a.role==='admin'?'#dbeafe':'#f1f0ec'};color:${a.role==='admin'?'#1e40af':'#444'}">${a.role}</span></td>
       <td><span style="color:${a.active?'#16a34a':'#dc2626'}">${a.active?'Active':'Disabled'}</span></td>
       <td>${new Date(a.created_at).toLocaleDateString()}</td>
+      <td>${warningCell(a)}</td>
       <td style="display:flex;gap:8px">
         <form method="POST" action="/admin/agents/${a.id}/toggle"><button class="tb">Toggle</button></form>
         <form method="POST" action="/admin/agents/${a.id}/reset-password" style="display:flex;gap:4px">
@@ -142,7 +167,8 @@ a{color:#0f2644;text-decoration:none;font-size:13px}
     <h1>Agent Management</h1>
     <a href="/">← Back to forms</a>
   </div>
-  <table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead>
+  <table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Created</th>
+    <th title="Documents that went a week without being signed">Unsigned warnings</th><th>Actions</th></tr></thead>
   <tbody>${rows}</tbody></table>
   <h2>Add new agent</h2>
   <form method="POST" action="/admin/agents">

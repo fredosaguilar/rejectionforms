@@ -55,6 +55,13 @@ ALTER TABLE envelopes ADD COLUMN IF NOT EXISTS signing_order TEXT;
 -- Which saved submissions this request was built from, so that filing the
 -- signed document can clear the forms behind it without guessing which ones
 -- they were. Recorded when the request is created.
+-- Chasing the agent who sent it, which is separate from chasing the signer.
+-- The signer gets reminders; the agent gets told their document is sitting
+-- unsigned, gently for the first week and as a warning after that.
+ALTER TABLE envelopes ADD COLUMN IF NOT EXISTS agent_nudge_last_at TIMESTAMPTZ;
+ALTER TABLE envelopes ADD COLUMN IF NOT EXISTS agent_nudge_count   INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE envelopes ADD COLUMN IF NOT EXISTS agent_warning_count INTEGER NOT NULL DEFAULT 0;
+
 ALTER TABLE envelopes ADD COLUMN IF NOT EXISTS source_submissions TEXT;
 
 -- Filed in the agency management system, and put away here. The signed
