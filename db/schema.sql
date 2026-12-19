@@ -38,6 +38,12 @@ CREATE TABLE IF NOT EXISTS submissions (
 -- still falls back to the server's drawing.
 ALTER TABLE submissions ADD COLUMN IF NOT EXISTS pdf_bytes BYTEA;
 
+-- How many times this agent has been warned that something they sent is still
+-- unsigned a week on. Kept for tracking: a count that climbs says a client is
+-- not responding, or that an agent is sending and not following up.
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS warning_count  INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS warning_last_at TIMESTAMPTZ;
+
 CREATE INDEX IF NOT EXISTS idx_submissions_agent ON submissions(agent_id);
 CREATE INDEX IF NOT EXISTS idx_submissions_fs_envelope ON submissions(fs_envelope_id);
 CREATE INDEX IF NOT EXISTS idx_submissions_form_type ON submissions(form_type);

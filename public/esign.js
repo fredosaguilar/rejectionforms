@@ -1603,6 +1603,8 @@ var EVENT_WORDS = {
   agency_copy_sent: 'Copy sent to the agency',
   send_failed: 'Delivery failed',
   fee_agreement_waived: 'Sent without a fee agreement — one already signed',
+  agent_nudged: 'Agent reminded that this is still unsigned',
+  agent_warned: 'Agent warned — a week or more unsigned',
 };
 /* "email and text", the way someone would say it. Matches the certificate. */
 function channelWords(channels){
