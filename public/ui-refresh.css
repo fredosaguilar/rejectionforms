@@ -240,6 +240,12 @@ body:not(.signing-page) .nav-agent{color:rgba(255,255,255,.76)!important;backgro
   #f-esign table.es-t td:nth-child(2)::before{content:'Agent · ';font-weight:700;color:var(--muted)}
   #f-esign table.es-t td:nth-child(3)::before{content:'Recipients · ';font-weight:700;color:var(--muted)}
   #f-esign table.es-t td:nth-child(5)::before{content:'Sent · ';font-weight:700;color:var(--muted)}
+  /* The archive is a different table under the same class: its third, fourth
+     and fifth columns are who signed, when it was filed and how big it is, so
+     the card labels have to change with it or a size reads as a date. */
+  #f-esign table.es-t.es-archived td:nth-child(3)::before{content:'Signed by · '}
+  #f-esign table.es-t.es-archived td:nth-child(4)::before{content:'Filed · ';font-weight:700;color:var(--muted)}
+  #f-esign table.es-t.es-archived td:nth-child(5)::before{content:'Size · '}
   #f-esign table.es-t td:last-child{padding-top:10px!important}
   #f-esign table.es-t .es-link{min-height:40px;display:inline-flex;align-items:center;padding:8px 10px}
   #f-esign .es-ovbar{display:grid!important;grid-template-columns:minmax(0,1fr) auto;gap:8px;padding:10px 12px!important}

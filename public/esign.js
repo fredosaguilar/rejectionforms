@@ -36,6 +36,16 @@ css.textContent = [
   '#f-esign .btn-row{display:flex;gap:8px;justify-content:flex-end;padding:1rem 1.25rem;border-top:1px solid var(--border)}',
   '#f-esign .es-link{font-size:11.5px;color:var(--navy);text-decoration:none;border:1px solid var(--border2);border-radius:20px;padding:2px 9px;white-space:nowrap}',
   '#f-esign button.es-link{font-family:inherit;background:#fff;cursor:pointer}',
+  /* Active / Archived, with what the documents are costing on the same line:
+     the question "how much is this holding" belongs next to the list it is
+     holding, not in a settings page nobody opens. */
+  '#f-esign .es-views{display:flex;align-items:center;gap:6px;margin:0 0 12px;flex-wrap:wrap}',
+  '#f-esign .es-view{font-family:inherit;font-size:12px;color:var(--muted);background:none;border:1px solid transparent;'
+    + 'border-radius:20px;padding:5px 12px;cursor:pointer;min-height:32px}',
+  '#f-esign .es-view:hover{background:var(--bg2,#f4f2ee)}',
+  '#f-esign .es-view.is-on{background:var(--navy);color:#fff}',
+  '#f-esign .es-storage{margin-left:auto;font-size:11.5px;color:var(--muted)}',
+  '@media(max-width:640px){#f-esign .es-storage{margin-left:0;width:100%;margin-top:4px}}',
   '#f-esign button.es-link:hover{border-color:var(--navy)}',
   '#f-esign button.es-link:disabled{opacity:.5;cursor:default}',
   '#f-esign .es-danger{color:#a32219}',
@@ -259,7 +269,13 @@ var html =
   '</div>' +
 
   '<div class="sec es-sent-section"><div class="es-section-head"><span class="es-section-icon">✓</span><div><div class="sec-title">All signature requests</div><p>Track delivery, signatures, reminders, and completed PDFs across all agents.</p></div></div>' +
+    '<div class="es-views">' +
+      '<button class="es-view is-on" data-view="active" type="button">Active</button>' +
+      '<button class="es-view" data-view="archived" type="button">Archived</button>' +
+      '<span id="es-storage" class="es-storage"></span>' +
+    '</div>' +
     '<div id="es-list"><div style="font-size:12.5px;color:var(--muted)">Loading…</div></div>' +
+    '<div id="es-more" style="margin-top:10px"></div>' +
   '</div>' +
 
   '</div>' +
@@ -413,8 +429,20 @@ window.ST = function(id){
   // the other top-nav link still highlighted.
   if(typeof _ST === 'function') _ST(id);
   setNav(id === 'esign');
-  if(id === 'esign') loadList();
+  if(id === 'esign'){ loadList(); loadStorage(); bindViewTabs(); }
 };
+/* The tabs are written into the panel markup, which is inserted once; binding
+   on first sight of the panel rather than at load keeps that order safe. */
+var viewTabsBound = false;
+function bindViewTabs(){
+  if(viewTabsBound) return;
+  var tabs = document.querySelectorAll('.es-view');
+  if(!tabs.length) return;
+  viewTabsBound = true;
+  tabs.forEach(function(b){
+    b.addEventListener('click', function(ev){ ev.preventDefault(); setView(b.dataset.view); });
+  });
+}
 function setNav(on){
   if(navBtn){ navBtn.style.background = on ? 'rgba(255,255,255,.15)' : 'none';
               navBtn.style.color      = on ? '#fff' : 'rgba(255,255,255,.7)'; }
@@ -1826,10 +1854,12 @@ async function onHawksoft(e){
     var r = await fetch('/api/esign/envelopes/' + id + '/hawksoft', { method: 'POST' });
     var d = await r.json();
     if(!r.ok || !d.success) throw new Error(d.error || 'unknown error');
-    showT(d.cleared
+    var freed = d.freedBytes ? ' · ' + mb(d.freedBytes) + ' released' : '';
+    showT((d.cleared
       ? 'Filed on HawkSoft · archived · ' + d.cleared + ' saved form' + (d.cleared === 1 ? '' : 's') + ' cleared'
-      : 'Filed on HawkSoft · archived · ' + (d.note || 'no saved forms were linked to it'), 'success');
+      : 'Filed on HawkSoft · archived · ' + (d.note || 'no saved forms were linked to it')) + freed, 'success');
     loadList();
+    loadStorage();
     if(typeof loadHistory === 'function') loadHistory();
   } catch(err){
     showT('Could not file it: ' + err.message, 'error');
@@ -1907,13 +1937,92 @@ async function onDelete(e){
   }
 }
 
+/* Which list is on screen, and how far into it. The archive only grows, so it
+   is read a page at a time rather than all at once. */
+var LIST_VIEW = 'active';
+var LIST_PAGE = 25;
+var listOffset = 0;
+
+function setView(view){
+  if(LIST_VIEW === view) return;
+  LIST_VIEW = view;
+  listOffset = 0;
+  document.querySelectorAll('.es-view').forEach(function(b){
+    b.classList.toggle('is-on', b.dataset.view === view);
+  });
+  loadList();
+}
+
+/* Bytes as somebody would say them. */
+function mb(n){
+  n = Number(n) || 0;
+  if(n < 1024) return n + ' B';
+  if(n < 1024 * 1024) return (n / 1024).toFixed(0) + ' KB';
+  if(n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' MB';
+  return (n / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+}
+
+/* What the documents are costing, and the offer to give some of it back.
+   Shown rather than hidden in a settings page because the whole reason it
+   exists is that somebody wanted to keep an eye on it. */
+async function loadStorage(){
+  var el = document.getElementById('es-storage');
+  if(!el) return;
+  try {
+    var r = await fetch('/api/esign/storage');
+    var d = await r.json();
+    if(!r.ok || !d.success) return;
+    var line = mb(d.totalBytes) + ' stored · ' + d.envelopes + ' document' +
+      (d.envelopes === 1 ? '' : 's');
+    if(d.reclaimableBytes > 0){
+      line += ' · <button class="es-link" id="es-reclaim" type="button">release ' +
+        mb(d.reclaimableBytes) + '</button>';
+    }
+    el.innerHTML = line;
+    var btn = document.getElementById('es-reclaim');
+    if(btn) btn.addEventListener('click', onReclaim);
+  } catch(e){ /* a storage figure is never worth breaking the page over */ }
+}
+
+async function onReclaim(ev){
+  ev.preventDefault();
+  var btn = ev.currentTarget;
+  if(!confirm('Release the working copies of every finished document?\n\n' +
+    'The signed PDF and its certificate are kept, and so is the fingerprint ' +
+    'proving what was signed. What goes is the unsigned original and the ' +
+    'stored signature images, which the signed PDF already contains.\n\n' +
+    'This cannot be undone.')) return;
+  btn.disabled = true;
+  try {
+    var r = await fetch('/api/esign/storage/reclaim', { method: 'POST' });
+    var d = await r.json();
+    if(!r.ok || !d.success) throw new Error(d.error || 'Could not release');
+    showT('Released ' + mb(d.freedBytes) + ' from ' + d.documents + ' document' +
+      (d.documents === 1 ? '' : 's'), 'success');
+  } catch(err){
+    showT(err.message, 'error');
+  } finally {
+    loadStorage();
+    loadList();
+  }
+}
+
 async function loadList(){
   var el = document.getElementById('es-list');
+  var moreEl = document.getElementById('es-more');
+  if(moreEl) moreEl.innerHTML = '';
   try {
-    var r = await fetch('/api/esign/envelopes');
+    var r = await fetch('/api/esign/envelopes?view=' + LIST_VIEW +
+      '&limit=' + LIST_PAGE + '&offset=' + listOffset);
     var d = await r.json();
     if(!r.ok || !d.success) throw new Error(d.error || 'Could not load');
-    if(!d.envelopes.length){ el.innerHTML = '<div style="font-size:12.5px;color:var(--muted)">Nothing sent yet.</div>'; return; }
+    if(!d.envelopes.length){
+      el.innerHTML = '<div style="font-size:12.5px;color:var(--muted)">' +
+        (LIST_VIEW === 'archived'
+          ? 'Nothing archived yet. A signed request moves here once it is marked as added on HawkSoft.'
+          : 'Nothing sent yet.') + '</div>';
+      return;
+    }
 
     var rows = d.envelopes.map(function(e){
       var canResend = e.status === 'draft' || e.status === 'sent';
@@ -1979,6 +2088,30 @@ async function loadList(){
         '<button class="es-link es-act es-danger" data-act="delete" data-id="' + e.id +
           '" data-title="' + esc(e.title) + '" data-status="' + esc(e.status) + '" type="button">Delete</button>';
 
+      if(LIST_VIEW === 'archived'){
+        /* A filed document is finished: who still has to sign and whether to
+           resend are no longer the questions. What it is, when it was put
+           away, who put it there, and how to get the signed copy back are. */
+        var size = (e.signed_bytes_len ? mb(e.signed_bytes_len) : '—') +
+          (e.original_dropped_at
+            ? '<div style="color:var(--muted);font-size:11px">original released</div>'
+            : '');
+        return '<tr>' +
+          '<td><div style="font-weight:500">' + esc(e.title) + '</div>' +
+            '<div style="color:var(--muted);font-size:11.5px">' + esc(e.file_name) + '</div></td>' +
+          '<td>' + esc(e.agent_name || '—') + '</td>' +
+          '<td>' + esc((e.recipients || []).map(function(p){ return p.name; }).join(', ') || '—') + '</td>' +
+          '<td>' + when(e.archived_at) +
+            '<div style="color:var(--muted);font-size:11px">' +
+            esc(e.hawksoft_by ? 'by ' + e.hawksoft_by : 'filed') + '</div></td>' +
+          '<td>' + size + '</td>' +
+          '<td><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">' + dl + hist +
+            '<button class="es-link es-act es-danger" data-act="delete" data-id="' + e.id +
+            '" data-title="' + esc(e.title) + '" data-status="' + esc(e.status) +
+            '" type="button">Delete</button></div></td>' +
+        '</tr>';
+      }
+
       return '<tr>' +
         '<td><div style="font-weight:500">' + esc(e.title) + '</div>' +
           '<div style="color:var(--muted);font-size:11.5px">' + esc(e.file_name) + '</div>' + fail + '</td>' +
@@ -1990,9 +2123,25 @@ async function loadList(){
       '</tr>';
     }).join('');
 
-    el.innerHTML = '<table class="es-t"><thead><tr>' +
-      '<th>Document</th><th>Agent</th><th>Recipients</th><th>Status</th><th>Sent</th><th></th>' +
+    el.innerHTML = '<table class="es-t' + (LIST_VIEW === 'archived' ? ' es-archived' : '') +
+      '"><thead><tr>' +
+      (LIST_VIEW === 'archived'
+        ? '<th>Document</th><th>Agent</th><th>Signed by</th><th>Filed</th><th>Size</th><th></th>'
+        : '<th>Document</th><th>Agent</th><th>Recipients</th><th>Status</th><th>Sent</th><th></th>') +
       '</tr></thead><tbody>' + rows + '</tbody></table>';
+
+    if(moreEl && (d.more || listOffset > 0)){
+      moreEl.innerHTML =
+        (listOffset > 0 ? '<button class="es-link" id="es-prev" type="button">← Newer</button> ' : '') +
+        (d.more ? '<button class="es-link" id="es-next" type="button">Older →</button>' : '') +
+        '<span style="color:var(--muted);font-size:11.5px;margin-left:8px">' +
+        (listOffset + 1) + '–' + (listOffset + d.envelopes.length) + '</span>';
+      var pv = document.getElementById('es-prev'), nx = document.getElementById('es-next');
+      if(pv) pv.addEventListener('click', function(ev){ ev.preventDefault();
+        listOffset = Math.max(0, listOffset - LIST_PAGE); loadList(); });
+      if(nx) nx.addEventListener('click', function(ev){ ev.preventDefault();
+        listOffset += LIST_PAGE; loadList(); });
+    }
     el.querySelectorAll('.es-act').forEach(function(b){
       b.addEventListener('click',
         b.dataset.act === 'resend'   ? onResend :
