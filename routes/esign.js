@@ -287,6 +287,12 @@ router.get('/envelopes', requireAuth, async (req, res) => {
       : (req.query.archived === '1' ? 'all' : 'active');
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 25));
     const offset = Math.max(0, parseInt(req.query.offset, 10) || 0);
+    /* Searching looks everywhere unless a list was asked for by name: somebody
+       hunting for a client wants the document, not an argument about which of
+       two lists it is in. Each row says where it lives, so the answer is still
+       clear once it is found. */
+    const q = String(req.query.q || '').trim();
+    const scope = q && !req.query.view ? 'all' : view;
     const { rows } = await db.query(
       `SELECT e.id, e.public_id, e.title, e.status, e.file_name, e.agent_name,
               e.created_at, e.sent_at, e.completed_at,
@@ -306,15 +312,24 @@ router.get('/envelopes', requireAuth, async (req, res) => {
          FROM envelopes e
          LEFT JOIN envelope_recipients r ON r.envelope_id = e.id
         WHERE ($1 = 'all' OR ($1 = 'archived') = (e.archived_at IS NOT NULL))
+          AND ($4 = '' OR e.title ILIKE '%' || $4 || '%'
+                       OR e.file_name ILIKE '%' || $4 || '%'
+                       OR e.insured_name ILIKE '%' || $4 || '%'
+                       OR e.policy_number ILIKE '%' || $4 || '%'
+                       OR e.agent_name ILIKE '%' || $4 || '%'
+                       OR EXISTS (SELECT 1 FROM envelope_recipients rr
+                                   WHERE rr.envelope_id = e.id
+                                     AND (rr.name ILIKE '%' || $4 || '%'
+                                       OR rr.email ILIKE '%' || $4 || '%')))
         GROUP BY e.id
         ORDER BY COALESCE(e.archived_at, e.created_at) DESC
         LIMIT $2 OFFSET $3`,
-      [view, limit + 1, offset]
+      [scope, limit + 1, offset, q]
     );
     // One row past the page proves there is a next one without a second count.
     const more = rows.length > limit;
     if (more) rows.pop();
-    res.json({ success: true, envelopes: rows, view, offset, more });
+    res.json({ success: true, envelopes: rows, view: scope, q, offset, more });
   } catch (e) {
     console.error('list envelopes:', e);
     res.status(500).json({ error: e.message });
