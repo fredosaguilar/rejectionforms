@@ -169,3 +169,20 @@ ALTER TABLE envelopes ADD COLUMN IF NOT EXISTS reminder_count    INTEGER NOT NUL
 -- file runs on every boot, so both statements have to tolerate being repeated.
 DROP INDEX IF EXISTS idx_esign_layout_agent;
 DROP TABLE IF EXISTS esign_field_layouts;
+
+-- Storage after filing.
+--
+-- A signed document is kept three times over: the file as uploaded, a copy of
+-- every signature as a PNG on each field it was placed on, and the signed PDF,
+-- which already contains both — every page of the original, the signatures
+-- stamped into it, and the certificate. Only the third is the record. The
+-- other two are working copies that nothing reads once the document is built.
+--
+-- Dropping them loses no part of the record: file_sha256 stays, so the bytes
+-- that were signed can still be proven, and ESIGN 101(d) asks that the record
+-- stay accurately reproducible, which the signed PDF is on its own. What does
+-- go is the ability to download the unsigned original and to rebuild the
+-- signed PDF from scratch, so it is only ever done to a document that is
+-- finished and filed.
+ALTER TABLE envelopes ALTER COLUMN file_bytes DROP NOT NULL;
+ALTER TABLE envelopes ADD COLUMN IF NOT EXISTS original_dropped_at TIMESTAMPTZ;

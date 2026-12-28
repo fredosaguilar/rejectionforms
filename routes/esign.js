@@ -183,12 +183,117 @@ router.get('/email-status', requireAuth, async (req, res) => {
   }
 });
 
+/* A document from the fortnight when saving was broken may be the only copy
+   of a form that was never saved: the rebuild reads its original bytes to put
+   the submission back. Releasing those would destroy the thing the rebuild
+   needs, so anything still waiting to be rebuilt is left alone. Mirrors the
+   window in routes/forms.js. */
+const REBUILD_WINDOW = `NOT (
+     e.created_at >= TIMESTAMPTZ '2026-12-01T22:30:00Z'
+ AND e.created_at <  TIMESTAMPTZ '2026-12-18T20:00:00Z'
+ AND NOT EXISTS (SELECT 1 FROM submissions s
+                  WHERE s.form_data->>'rebuiltFromEnvelope' = e.public_id)
+ AND COALESCE(NULLIF(btrim(e.source_submissions), ''), NULL) IS NULL)`;
+
+/* What the signature side of the system is actually holding, and what could
+   be given back. Counted with octet_length rather than a table size so it is
+   the documents themselves, not the space Postgres has reserved. */
+router.get('/storage', requireAuth, async (req, res) => {
+  try {
+    const { rows } = await db.query(
+      `SELECT
+         COUNT(*)::int AS envelopes,
+         COUNT(*) FILTER (WHERE e.archived_at IS NOT NULL)::int AS archived,
+         COALESCE(SUM(octet_length(e.file_bytes)), 0)::bigint   AS original_bytes,
+         COALESCE(SUM(octet_length(e.signed_bytes)), 0)::bigint AS signed_bytes,
+         COALESCE(SUM(octet_length(e.file_bytes))
+           FILTER (WHERE e.status = 'completed' AND e.signed_bytes IS NOT NULL
+                     AND ${REBUILD_WINDOW}), 0)::bigint AS reclaimable_originals
+       FROM envelopes e`);
+    const { rows: png } = await db.query(
+      `SELECT COALESCE(SUM(octet_length(f.value_png)), 0)::bigint AS png_bytes,
+              COALESCE(SUM(octet_length(f.value_png)) FILTER (WHERE e.status = 'completed'), 0)::bigint
+                AS reclaimable_png
+         FROM envelope_fields f JOIN envelopes e ON e.id = f.envelope_id
+        WHERE f.value_png IS NOT NULL`);
+    const { rows: forms } = await db.query(
+      `SELECT COUNT(*)::int AS saved_forms,
+              COALESCE(SUM(octet_length(pdf_bytes)), 0)::bigint AS form_bytes
+         FROM submissions`);
+
+    const s = rows[0], p = png[0], f = forms[0];
+    const total = Number(s.original_bytes) + Number(s.signed_bytes) +
+                  Number(p.png_bytes) + Number(f.form_bytes);
+    const reclaimable = Number(s.reclaimable_originals) + Number(p.reclaimable_png);
+    res.json({ success: true,
+      envelopes: s.envelopes, archived: s.archived, savedForms: f.saved_forms,
+      originalBytes: Number(s.original_bytes), signedBytes: Number(s.signed_bytes),
+      signatureImageBytes: Number(p.png_bytes), savedFormBytes: Number(f.form_bytes),
+      totalBytes: total, reclaimableBytes: reclaimable });
+  } catch (e) {
+    console.error('storage:', e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+/* Give back the working copies of every document that is finished: the file as
+   uploaded and the signature images. The signed PDF and both hashes stay, so
+   the record is untouched; what goes is the unsigned original and the ability
+   to rebuild the signed PDF, neither of which is the record. */
+router.post('/storage/reclaim', requireAuth, async (req, res) => {
+  const client = await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows: before } = await client.query(
+      `SELECT COALESCE(SUM(octet_length(e.file_bytes)), 0)::bigint AS b
+         FROM envelopes e WHERE e.status = 'completed' AND e.file_bytes IS NOT NULL
+           AND e.signed_bytes IS NOT NULL AND ${REBUILD_WINDOW}`);
+    const { rows: pngBefore } = await client.query(
+      `SELECT COALESCE(SUM(octet_length(f.value_png)), 0)::bigint AS b
+         FROM envelope_fields f JOIN envelopes e ON e.id = f.envelope_id
+        WHERE e.status = 'completed' AND f.value_png IS NOT NULL`);
+
+    // Only where the signed PDF exists: without it there would be nothing left.
+    const { rowCount: dropped } = await client.query(
+      `UPDATE envelopes e SET file_bytes = NULL, original_dropped_at = NOW()
+        WHERE e.status = 'completed' AND e.file_bytes IS NOT NULL
+          AND e.signed_bytes IS NOT NULL AND ${REBUILD_WINDOW}`);
+    await client.query(
+      `UPDATE envelope_fields f SET value_png = NULL
+         FROM envelopes e
+        WHERE e.id = f.envelope_id AND e.status = 'completed' AND f.value_png IS NOT NULL`);
+    await client.query('COMMIT');
+
+    const freed = Number(before[0].b) + Number(pngBefore[0].b);
+    console.log(`storage: reclaimed ${freed} bytes from ${dropped} finished documents`);
+    res.json({ success: true, documents: dropped, freedBytes: freed });
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('reclaim:', e);
+    res.status(500).json({ error: e.message });
+  } finally {
+    client.release();
+  }
+});
+
+/* active (the working list), archived (filed and put away), or all.
+   The archive is paged rather than capped: it only grows, and a hundred rows
+   of it is a slow page on a phone for no good reason. `archived=1` still
+   means what it used to, so an older page asking for it keeps working. */
 router.get('/envelopes', requireAuth, async (req, res) => {
   try {
+    const view = ['active', 'archived', 'all'].indexOf(req.query.view) > -1
+      ? req.query.view
+      : (req.query.archived === '1' ? 'all' : 'active');
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 25));
+    const offset = Math.max(0, parseInt(req.query.offset, 10) || 0);
     const { rows } = await db.query(
       `SELECT e.id, e.public_id, e.title, e.status, e.file_name, e.agent_name,
               e.created_at, e.sent_at, e.completed_at,
               e.hawksoft_at, e.hawksoft_by, e.archived_at, e.source_submissions,
+              e.original_dropped_at,
+              octet_length(e.file_bytes)   AS original_bytes,
+              octet_length(e.signed_bytes) AS signed_bytes_len,
               COALESCE(json_agg(json_build_object(
                 'name', r.name, 'email', r.email, 'status', r.status, 'order', r.routing_order,
                 'signed_at', r.signed_at
@@ -200,13 +305,16 @@ router.get('/envelopes', requireAuth, async (req, res) => {
               (SELECT COUNT(*)::int FROM envelope_fields ef WHERE ef.envelope_id = e.id) AS field_count
          FROM envelopes e
          LEFT JOIN envelope_recipients r ON r.envelope_id = e.id
-        WHERE ($1 = '1' OR e.archived_at IS NULL)
+        WHERE ($1 = 'all' OR ($1 = 'archived') = (e.archived_at IS NOT NULL))
         GROUP BY e.id
-        ORDER BY e.created_at DESC
-        LIMIT 100`,
-      [req.query.archived === '1' ? '1' : '0']
+        ORDER BY COALESCE(e.archived_at, e.created_at) DESC
+        LIMIT $2 OFFSET $3`,
+      [view, limit + 1, offset]
     );
-    res.json({ success: true, envelopes: rows });
+    // One row past the page proves there is a next one without a second count.
+    const more = rows.length > limit;
+    if (more) rows.pop();
+    res.json({ success: true, envelopes: rows, view, offset, more });
   } catch (e) {
     console.error('list envelopes:', e);
     res.status(500).json({ error: e.message });
@@ -967,9 +1075,25 @@ router.post('/envelopes/:id/hawksoft', requireAuth, async (req, res) => {
       [ids.length ? ids : [0], env.public_id]);
 
     await client.query('BEGIN');
+    /* Filing is the moment the document stops being worked on, so it is also
+       the moment to stop keeping three copies of it. The signed PDF and both
+       hashes stay; the upload and the signature images go. */
+    const { rows: sizeRows } = await client.query(
+      `SELECT COALESCE(octet_length(file_bytes), 0)
+            + COALESCE((SELECT SUM(octet_length(value_png)) FROM envelope_fields
+                         WHERE envelope_id = $1), 0) AS freed,
+              signed_bytes IS NOT NULL AS has_signed
+         FROM envelopes WHERE id = $1`, [env.id]);
+    const freed = sizeRows[0] && sizeRows[0].has_signed ? Number(sizeRows[0].freed) : 0;
+
     await client.query(
-      `UPDATE envelopes SET hawksoft_at = NOW(), hawksoft_by = $2, archived_at = NOW()
+      `UPDATE envelopes
+          SET hawksoft_at = NOW(), hawksoft_by = $2, archived_at = NOW(),
+              file_bytes = CASE WHEN signed_bytes IS NOT NULL THEN NULL ELSE file_bytes END,
+              original_dropped_at = CASE WHEN signed_bytes IS NOT NULL THEN NOW() ELSE NULL END
         WHERE id = $1`, [env.id, req.session.agentName || null]);
+    await client.query(
+      `UPDATE envelope_fields SET value_png = NULL WHERE envelope_id = $1`, [env.id]);
     await logEvent(env.id, 'filed_in_hawksoft', req, {
       actor: req.session.agentName,
       detail: { clearedSubmissions: linked.map((r) => ({
@@ -981,7 +1105,7 @@ router.post('/envelopes/:id/hawksoft', requireAuth, async (req, res) => {
     }
     await client.query('COMMIT');
 
-    res.json({ success: true, archived: true, cleared: linked.length,
+    res.json({ success: true, archived: true, cleared: linked.length, freedBytes: freed,
                clearedRecords: linked.map((r) => ({ id: r.id, formType: r.form_type, client: r.client_name })),
                note: linked.length ? undefined
                  : 'This request did not record which saved forms it was built from, so none were cleared.' });
@@ -1004,7 +1128,14 @@ router.get('/envelopes/:id/document', requireAuth, async (req, res) => {
     const env = rows[0];
     if (!env) return res.status(404).send('Not found');
     const bytes = signed ? env.signed_bytes : env.file_bytes;
-    if (!bytes) return res.status(404).send('No signed document yet');
+    if (!bytes) {
+      // Telling someone there is no signed document when what is missing is
+      // the unsigned original sends them looking for the wrong thing.
+      return res.status(404).send(signed
+        ? 'No signed document yet'
+        : 'The original upload was released when this document was filed. ' +
+          'The signed PDF holds every page of it and is still here.');
+    }
     await logEvent(req.params.id, 'downloaded', req, { actor: req.session.agentName, detail: { signed } });
     sendPdf(res, bytes, pdfFileName(env, { signed }), signed);
   } catch (e) {
@@ -1083,7 +1214,11 @@ pub.get('/:token/document', async (req, res) => {
     const { rows } = await db.query(
       `SELECT public_id, file_bytes, signed_bytes, file_name, title, insured_name, policy_number
          FROM envelopes WHERE id = $1`, [r.env_id]);
-    const wantSigned = req.query.signed === '1' && rows[0].signed_bytes;
+    // Once the original has been released the signed copy is the only one
+    // there is, so a signer following an old link gets that rather than
+    // nothing.
+    const wantSigned = (req.query.signed === '1' || !rows[0].file_bytes) && rows[0].signed_bytes;
+    if (!wantSigned && !rows[0].file_bytes) return res.status(404).send('This document is no longer available.');
     // The signed document is a different document from the one that was
     // uploaded, and saving it under the upload's name invites someone to
     // overwrite their unsigned copy with it, or to lose track of which is
