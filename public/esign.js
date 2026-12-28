@@ -44,8 +44,12 @@ css.textContent = [
     + 'border-radius:20px;padding:5px 12px;cursor:pointer;min-height:32px}',
   '#f-esign .es-view:hover{background:var(--bg2,#f4f2ee)}',
   '#f-esign .es-view.is-on{background:var(--navy);color:#fff}',
+  '#f-esign .es-q{font-family:inherit;font-size:12px;padding:5px 12px;min-height:32px;'
+    + 'border:1px solid var(--border2);border-radius:20px;width:230px;max-width:100%}',
+  '#f-esign .es-q:focus{outline:none;border-color:var(--navy)}',
   '#f-esign .es-storage{margin-left:auto;font-size:11.5px;color:var(--muted)}',
-  '@media(max-width:640px){#f-esign .es-storage{margin-left:0;width:100%;margin-top:4px}}',
+  '@media(max-width:640px){#f-esign .es-storage{margin-left:0;width:100%;margin-top:4px}'
+    + '#f-esign .es-q{width:100%;order:3}}',
   '#f-esign button.es-link:hover{border-color:var(--navy)}',
   '#f-esign button.es-link:disabled{opacity:.5;cursor:default}',
   '#f-esign .es-danger{color:#a32219}',
@@ -272,6 +276,8 @@ var html =
     '<div class="es-views">' +
       '<button class="es-view is-on" data-view="active" type="button">Active</button>' +
       '<button class="es-view" data-view="archived" type="button">Archived</button>' +
+      '<input id="es-q" class="es-q" type="search" placeholder="Search client, policy, agent…" ' +
+        'autocomplete="off" aria-label="Search signature requests">' +
       '<span id="es-storage" class="es-storage"></span>' +
     '</div>' +
     '<div id="es-list"><div style="font-size:12.5px;color:var(--muted)">Loading…</div></div>' +
@@ -442,6 +448,18 @@ function bindViewTabs(){
   tabs.forEach(function(b){
     b.addEventListener('click', function(ev){ ev.preventDefault(); setView(b.dataset.view); });
   });
+  var box = document.getElementById('es-q');
+  if(box){
+    var t = null;
+    box.addEventListener('input', function(){
+      clearTimeout(t);
+      t = setTimeout(function(){ listOffset = 0; loadList(); }, 250);
+    });
+    box.addEventListener('keydown', function(ev){
+      if(ev.key === 'Enter'){ ev.preventDefault(); clearTimeout(t); listOffset = 0; loadList(); }
+      if(ev.key === 'Escape'){ box.value = ''; listOffset = 0; loadList(); }
+    });
+  }
 }
 function setNav(on){
   if(navBtn){ navBtn.style.background = on ? 'rgba(255,255,255,.15)' : 'none';
@@ -1944,7 +1962,11 @@ var LIST_PAGE = 25;
 var listOffset = 0;
 
 function setView(view){
-  if(LIST_VIEW === view) return;
+  var box = document.getElementById('es-q');
+  var hadSearch = box && box.value.trim();
+  if(LIST_VIEW === view && !hadSearch) return;
+  // Choosing a list is also how you leave a search behind.
+  if(box) box.value = '';
   LIST_VIEW = view;
   listOffset = 0;
   document.querySelectorAll('.es-view').forEach(function(b){
@@ -2012,17 +2034,31 @@ async function loadList(){
   var moreEl = document.getElementById('es-more');
   if(moreEl) moreEl.innerHTML = '';
   try {
-    var r = await fetch('/api/esign/envelopes?view=' + LIST_VIEW +
+    var q = (document.getElementById('es-q') || {}).value || '';
+    /* A search looks in both lists, so the view is left out of the request
+       while one is typed; the server says which list each hit came from. */
+    var r = await fetch('/api/esign/envelopes?' +
+      (q.trim() ? 'q=' + encodeURIComponent(q.trim()) : 'view=' + LIST_VIEW) +
       '&limit=' + LIST_PAGE + '&offset=' + listOffset);
     var d = await r.json();
     if(!r.ok || !d.success) throw new Error(d.error || 'Could not load');
     if(!d.envelopes.length){
       el.innerHTML = '<div style="font-size:12.5px;color:var(--muted)">' +
-        (LIST_VIEW === 'archived'
-          ? 'Nothing archived yet. A signed request moves here once it is marked as added on HawkSoft.'
-          : 'Nothing sent yet.') + '</div>';
+        (d.q
+          ? 'Nothing matching “' + esc(d.q) + '”, in either the active list or the archive.'
+          : LIST_VIEW === 'archived'
+            ? 'Nothing archived yet. A signed request moves here once it is marked as added on HawkSoft.'
+            : 'Nothing sent yet.') + '</div>';
       return;
     }
+    /* A search spans both lists, so each hit says which one it is in — whether
+       a document is filed changes what you do with it next. */
+    var searching = !!d.q;
+    /* A search is neither list, so neither tab is lit: leaving one highlighted
+       says the hit came from there, which is exactly the thing in question. */
+    document.querySelectorAll('.es-view').forEach(function(b){
+      b.classList.toggle('is-on', !searching && b.dataset.view === LIST_VIEW);
+    });
 
     var rows = d.envelopes.map(function(e){
       var canResend = e.status === 'draft' || e.status === 'sent';
@@ -2088,7 +2124,7 @@ async function loadList(){
         '<button class="es-link es-act es-danger" data-act="delete" data-id="' + e.id +
           '" data-title="' + esc(e.title) + '" data-status="' + esc(e.status) + '" type="button">Delete</button>';
 
-      if(LIST_VIEW === 'archived'){
+      if(!searching && LIST_VIEW === 'archived'){
         /* A filed document is finished: who still has to sign and whether to
            resend are no longer the questions. What it is, when it was put
            away, who put it there, and how to get the signed copy back are. */
@@ -2117,18 +2153,36 @@ async function loadList(){
           '<div style="color:var(--muted);font-size:11.5px">' + esc(e.file_name) + '</div>' + fail + '</td>' +
         '<td>' + esc(e.agent_name || '—') + '</td>' +
         '<td>' + who + '</td>' +
-        '<td><span class="es-pill es-' + esc(e.status) + '">' + esc(statusLabel(e.status, e)) + '</span></td>' +
-        '<td>' + when(e.sent_at || e.created_at) + '</td>' +
+        '<td><span class="es-pill es-' + esc(e.status) + '">' + esc(statusLabel(e.status, e)) + '</span>' +
+          (searching && e.archived_at
+            ? '<div style="color:var(--muted);font-size:11px;margin-top:3px">filed ' +
+              esc(when(e.archived_at)) + '</div>'
+            : '') + '</td>' +
+        '<td>' + when(e.archived_at || e.sent_at || e.created_at) + '</td>' +
         '<td><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">' + dl + actions + '</div></td>' +
       '</tr>';
     }).join('');
 
-    el.innerHTML = '<table class="es-t' + (LIST_VIEW === 'archived' ? ' es-archived' : '') +
+    var archLayout = searching ? false : LIST_VIEW === 'archived';
+    el.innerHTML =
+      (searching ? '<div style="font-size:11.5px;color:var(--muted);margin-bottom:8px">' +
+        d.envelopes.length + ' match' + (d.envelopes.length === 1 ? '' : 'es') +
+        ' for “' + esc(d.q) + '” · ' +
+        '<button class="es-link" id="es-clearq" type="button">clear</button></div>' : '') +
+      '<table class="es-t' + (archLayout ? ' es-archived' : '') +
       '"><thead><tr>' +
-      (LIST_VIEW === 'archived'
+      (archLayout
         ? '<th>Document</th><th>Agent</th><th>Signed by</th><th>Filed</th><th>Size</th><th></th>'
-        : '<th>Document</th><th>Agent</th><th>Recipients</th><th>Status</th><th>Sent</th><th></th>') +
+        : '<th>Document</th><th>Agent</th><th>Recipients</th><th>Status</th><th>' +
+          (searching ? 'Date' : 'Sent') + '</th><th></th>') +
       '</tr></thead><tbody>' + rows + '</tbody></table>';
+    var clr = document.getElementById('es-clearq');
+    if(clr) clr.addEventListener('click', function(ev){
+      ev.preventDefault();
+      var box = document.getElementById('es-q');
+      if(box) box.value = '';
+      listOffset = 0; loadList();
+    });
 
     if(moreEl && (d.more || listOffset > 0)){
       moreEl.innerHTML =
