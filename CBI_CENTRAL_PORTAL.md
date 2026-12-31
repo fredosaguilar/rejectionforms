@@ -1,0 +1,18 @@
+# CBI centralized Google sign-in (development)
+
+This extends the actual E&O Forms application using its existing Express/Postgres session and agents table. The existing E&O-to-transcripts 60-second one-use SSO code table remains unchanged. Carrier Connect is a separate feature-gated destination of that same transcript application, not a separate password.
+
+## Configuration (staging first)
+- Create an Internal Google Cloud OAuth web client in the agency's Workspace project. Restrict the audience to the organization. Request only openid, email, and profile.
+- Set the exact HTTPS staging origin in `CBI_PORTAL_BASE_URL` (no path). Register that origin plus `/portal/google/callback` as the authorized redirect URI.
+- Set `CBI_GOOGLE_WORKSPACE_DOMAIN=columbiabasininsurance.com`, `CBI_GOOGLE_CLIENT_ID`, and `CBI_GOOGLE_CLIENT_SECRET` in Railway's private service variables, never in GitHub or chat. Require a strong preexisting `SESSION_SECRET` (32+ characters); do not rotate a production session secret during this pilot.
+- Set `CBI_CENTRAL_PORTAL_ENABLED=true` only on the separate staging service. Set `TRANSCRIPTS_BASE_URL` to the separate staging transcripts application; never point a staging E&O service at production.
+- For a local test, `node --test cbi_google_portal.test.js`. The OIDC callback uses Google-signed ID tokens, issuer/audience/nonce, verified Workspace domain and email, and PKCE. Only a preexisting active agents row can open a session. No auto-provisioning or role escalation. Google tokens are discarded, not stored.
+- Existing password login remains at /login; new landing page at /portal. Existing form routes, background chasers, payment and webhook routes untouched.
+- Carrier Connect: after its corresponding transcript branch is tested and deployed, enable `CBI_CENTRAL_CARRIER_ENABLED=true` only on the designated portal. The receiving transcript app must separately enable `CBI_CARRIER_PORTAL_ENABLED=true`; the live-call capability remains disabled unless separately authorized. Carrier Connect initially admin-only.
+- Global sign-out: set `CBI_CENTRAL_LOGOUT_ENABLED=true` on each app only after receiver route and trusted `PORTAL_BASE_URL` are configured. Without it, portal sign-out clears the E&O session only; use the existing transcript logout separately. No Google-account-wide logout.
+- Use a new isolated Railway deployment with an empty/synthetic staging DB, separate session secret, explicit test agents, and disabled schedulers, webhooks, payments, CRM writes and live calling; do not clone production secrets or point at the production DB. Confirm that no startup/background jobs run. Existing services remain on their existing branches.
+- Verify a real Workspace user signs in, external Google accounts are rejected, inactive users rejected, both SSO destinations preserve existing role, non-admins denied Carrier Connect, replay rejected, and logout clears both sessions. Verify legacy access and existing automations separately before any production merge or domain change.
+- Rollback: disable the portal/carrier/logout flags. Existing routes and code retain their prior behavior. The production rollout is a separate reviewed change.
+
+Current limitations: no OAuth client or production URL has been configured, live identity-provider round trip and cross-service deployment have not been verified. The existing transcript SSO exchange uses a short-lived bearer code (same trust boundary and destination); it is not a general-purpose identity provider. The pilot supports the existing active agent roster and role; per-app employee permissions beyond the admin-only carrier pilot are future work. Existing independent legacy sessions remain available.

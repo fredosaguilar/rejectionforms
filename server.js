@@ -17,7 +17,9 @@ const app  = express();
 const PORT = process.env.PORT || 3000;
 
 app.use(helmet({ contentSecurityPolicy: false }));
-app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
+app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev', {
+  skip: req => req.path === '/portal/google/callback',
+}));
 /* Stripe signs the bytes it sent, so this one route has to see them. It is
    mounted ahead of the JSON parser: a body that has been parsed and
    re-serialised is not what was signed, and the signature would never
@@ -51,6 +53,8 @@ app.use(session({
   },
 }));
 
+// Central Google portal is disabled unless explicitly enabled. Legacy routes remain intact.
+require('./cbi_google_portal').registerCentralPortal(app, db);
 app.use('/', authRoutes);
 
 app.get('/api/me', (req, res) => {
