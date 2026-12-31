@@ -53,8 +53,11 @@ app.use(session({
 
 app.use('/', authRoutes);
 
-app.get('/api/me', (req, res) => {
-  if (!req.session?.agentId) return res.status(401).json({ error: 'not logged in' });
+app.get('/api/me', (req, res, next) => {
+  // The page reads this as JSON whatever Accept header it sent.
+  req.headers.accept = 'application/json';
+  next();
+}, requireAuth, (req, res) => {
   res.json({
     agentId:   req.session.agentId,
     agentName: req.session.agentName,
