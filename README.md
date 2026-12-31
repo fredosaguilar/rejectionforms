@@ -3,6 +3,21 @@
 Bilingual (EN/ES) E&O forms and coverage recommendation forms with AgencyZoom integration.
 Deployed on Railway with Postgres persistence.
 
+
+## One hub, two services
+
+Everything agents use is in this repository and opens on one address with one
+sign-in. A merge to `main` is the deploy; there is no separate step.
+
+| Folder | What it is | Railway service |
+|---|---|---|
+| repository root | E&O Forms, Fee Agreement, E-Signature, Payments, sign-in | `columbia-basin-eo-forms` |
+| `transcripts/` | Call Transcripts and Carrier Connect | `alfredo_admin` (root directory `/transcripts`, config file `/transcripts/railway.toml`) |
+
+Each service keeps its own database and variables. The hub passes the
+transcripts pages through (`services/transcriptsProxy.js`), so a new page there
+needs adding to the list in that file.
+
 ---
 
 ## Features

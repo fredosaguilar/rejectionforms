@@ -1,0 +1,5 @@
+node_modules
+.git
+.env
+# A separate app, deployed as its own service.
+transcripts
