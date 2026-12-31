@@ -18,7 +18,8 @@ const app  = express();
 const PORT = process.env.PORT || 3000;
 
 app.use(helmet({ contentSecurityPolicy: false }));
-app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
+// Google's one-time code is in that address, so it stays out of the log.
+app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev', { skip: (req) => req.path === '/portal/google/callback' }));
 /* Stripe signs the bytes it sent, so this one route has to see them. It is
    mounted ahead of the JSON parser: a body that has been parsed and
    re-serialised is not what was signed, and the signature would never
@@ -27,13 +28,17 @@ app.post('/api/pay/webhook', express.raw({ type: '*/*', limit: '1mb' }), payment
 
 app.set('trust proxy', 1);
 
-/* Agents work on the agency's own address. The platform address answers only
+/* Agents work on one address, HUB_URL. The hub's other addresses answer only
    what was already sent out or set up on it: clients' signing and payment
-   links, Stripe, and the transcripts service. Nobody can sign in there. */
+   links, Stripe, and the transcripts service. Nobody can sign in there.
+   HUB_URL may name portal. only once that address points at this service. */
 const HUB_URL = (process.env.HUB_URL || 'https://sign.columbiabasininsurance.com').replace(/\/$/, '');
 const PLATFORM_OPEN = /^\/(health|logo\.jpg|ui-refresh\.css|(sign|pay|api|vendor)\/.*)$/;
+const HUB_HOST = new URL(HUB_URL).hostname;
+const OUR_HOSTS = /(\.up\.railway\.app|^(sign|portal)\.columbiabasininsurance\.com)$/i;
 app.use((req, res, next) => {
-  if (!/\.up\.railway\.app$/i.test(req.hostname || '') || PLATFORM_OPEN.test(req.path)) return next();
+  const host = String(req.hostname || '').toLowerCase();
+  if (host === HUB_HOST || !OUR_HOSTS.test(host) || PLATFORM_OPEN.test(req.path)) return next();
   res.set('Cache-Control', 'no-store');
   // 303: a password posted here must not be sent on.
   res.redirect(303, HUB_URL + (req.method === 'GET' ? req.originalUrl : '/login'));
