@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import carrier_connect_portal as portal
@@ -55,6 +56,16 @@ class TestCarrierNames(unittest.TestCase):
         self.assertIsNone(self.line("Insurance Company", "The Insurance Group"))
         self.assertIsNone(self.line("Acme", "Acme Insurance", "Acme Company"))
         self.assertEqual(self.line("Acme", "Acme Insurance", "Acme"), "Acme")
+
+
+class TestLimits(unittest.TestCase):
+    def test_typing_does_not_use_up_the_other_requests(self):
+        request = SimpleNamespace(headers={"x-cbi-carrier-request": "1"})
+        with patch.dict(portal._recent, clear=True):
+            for _ in range(portal.SEARCH_LIMIT): portal._check_request(request, "search:a", portal.SEARCH_LIMIT)
+            with self.assertRaises(portal.HTTPException): portal._check_request(request, "search:a", portal.SEARCH_LIMIT)
+            for _ in range(portal.LIMIT): portal._check_request(request, "a")
+            with self.assertRaises(portal.HTTPException): portal._check_request(request, "a")
 
 
 class TestAgencyZoom(unittest.TestCase):

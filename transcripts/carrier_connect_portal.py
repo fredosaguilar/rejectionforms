@@ -12,6 +12,7 @@ from carrier_ivr import needs_state, prepare_policy_number, route_instructions, 
 
 DEPARTMENTS = {"policy_service": "Policy service", "billing": "Billing", "claims": "Claims", "underwriting": "Underwriting", "agent_services": "Agent services"}
 LIMIT = 24
+SEARCH_LIMIT = 60   # counted apart: the page searches while someone types
 WINDOW = 60
 _recent = defaultdict(deque)
 _lock = Lock()
@@ -277,7 +278,7 @@ def _policy_scope():
         if sep and re.fullmatch(r"[0-9]{1,18}",cid.strip()): pairs[cid.strip()]=name.strip()
     return scope,pairs
 
-def _check_request(request,identity):
+def _check_request(request,identity,limit=LIMIT):
     # JSON plus a non-simple custom header blocks ordinary cross-site form submissions.
     if request.headers.get("x-cbi-carrier-request")!="1" or request.headers.get("sec-fetch-site") not in (None,"same-origin"):
         raise HTTPException(403,"Invalid request origin")
@@ -285,7 +286,7 @@ def _check_request(request,identity):
     with _lock:
         q=_recent[identity]
         while q and q[0]<now-WINDOW: q.popleft()
-        if len(q)>=LIMIT: raise HTTPException(429,"Too many requests; wait a moment")
+        if len(q)>=limit: raise HTTPException(429,"Too many requests; wait a moment")
         q.append(now)
 
 def register_portal(app, templates, get_db, get_signed_in_user, search, policies, transfer_number, carrier_lines):
@@ -304,7 +305,7 @@ def register_portal(app, templates, get_db, get_signed_in_user, search, policies
             return RedirectResponse("/",status_code=303)
         require_enabled()
         scope,_=_policy_scope()
-        response=HTMLResponse(templates.env.get_template("carrier_connect.html").render(request=request,scope=scope,staging=False,is_admin=getattr(request.state,"portal_role","")=="admin",live=bool(_live_config()),problems=_live_settings()[1] if getattr(request.state,"portal_role","")=="admin" else [],transfer=us_number(transfer_number(db,user.username))))
+        response=HTMLResponse(templates.env.get_template("carrier_connect.html").render(request=request,scope=scope,departments=DEPARTMENTS,is_admin=getattr(request.state,"portal_role","")=="admin",live=bool(_live_config()),problems=_live_settings()[1] if getattr(request.state,"portal_role","")=="admin" else [],transfer=us_number(transfer_number(db,user.username))))
         response.headers["Cache-Control"]="no-store"
         return response
 
@@ -313,7 +314,8 @@ def register_portal(app, templates, get_db, get_signed_in_user, search, policies
         admin=get_signed_in_user(request,db)
         if not admin: raise HTTPException(401,"Not authenticated")
         require_enabled()
-        _check_request(request,str(admin.username))
+        typing=payload.action=="search"
+        _check_request(request,("search:" if typing else "")+str(admin.username),SEARCH_LIMIT if typing else LIMIT)
         scope,approved=_policy_scope()
         try:
             data=dispatch(payload,search=search,policies=policies,scope=scope,approved=approved,
