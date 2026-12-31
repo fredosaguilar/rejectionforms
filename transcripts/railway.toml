@@ -1,0 +1,9 @@
+# Used by the transcripts service on Railway. Its settings must name this file
+# as /transcripts/railway.toml: Railway does not look for it in the root
+# directory, and would otherwise read the forms app's file. The start command
+# stays in the Procfile.
+[deploy]
+healthcheckPath = "/healthz"
+healthcheckTimeout = 120
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 3

@@ -20,11 +20,12 @@ means a service built from scratch would run it correctly.
 
 ## Auto-deploy from GitHub
 
-Railway watches `master`. Merging a pull request is the deploy — there is no
+Railway watches `main` of the hub repository. Merging a pull request is the deploy — there is no
 separate step and no approval gate, so a merge reaches clients' email.
 
-Railway service → **Settings → Source** → connect `fredosaguilar/cbitranscripts`,
-branch `master`.
+Railway service → **Settings → Source** → connect `fredosaguilar/rejectionforms`,
+branch `main`, root directory `/transcripts`, config file
+`/transcripts/railway.toml`.
 
 Environment variables live on the Railway service, not in the repository, and
 are untouched by changing the source.
@@ -39,7 +40,7 @@ Windows and needs the Railway CLI (`npm install -g @railway/cli`, then
 powershell -ExecutionPolicy Bypass -File .\deploy.ps1
 ```
 
-It clones `master` fresh into `C:\cbi-deploy` and runs `railway up`. It clones
+It clones `main` fresh into `C:\cbi-deploy` and runs `railway up`. It clones
 rather than uploading a working copy on purpose: an earlier version uploaded
 whatever was on disk, which twice deployed stale code while reporting the right
 commit.

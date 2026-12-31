@@ -1,9 +1,9 @@
-# Deploy the current master branch to Railway from this machine.
+# Deploy the current main branch to Railway from this machine.
 # Usage:  powershell -ExecutionPolicy Bypass -File deploy.ps1
 # Requires the Railway CLI, signed in once with:  railway login
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$repo = "fredosaguilar/cbitranscripts"
+$repo = "fredosaguilar/rejectionforms"
 $target = "C:\cbi-deploy"
 
 # Never delete the directory this shell is standing in. A previous run ends with
@@ -14,12 +14,12 @@ Set-Location $env:USERPROFILE
 if (Test-Path $target) { Remove-Item -Recurse -Force $target }
 New-Item -ItemType Directory -Path $target | Out-Null
 
-Write-Host "Fetching the current master branch..."
+Write-Host "Fetching the current main branch..."
 
 $commit = $null
 $haveGit = [bool](Get-Command git -ErrorAction SilentlyContinue)
 if ($haveGit) {
-    git clone --quiet --depth 1 --branch master "https://github.com/$repo.git" $target
+    git clone --quiet --depth 1 --branch main "https://github.com/$repo.git" $target
     if ($LASTEXITCODE -eq 0) {
         $commit = (git -C $target log -1 --pretty="%h %s")
         # Not worth uploading, and railway up would send the whole thing
@@ -31,16 +31,16 @@ if ($haveGit) {
 
 if (-not $commit) {
     # github.com/<repo>/archive is served through a CDN that has handed back a
-    # stale master for minutes at a time -- long enough to deploy yesterday's
+    # stale copy for minutes at a time -- long enough to deploy yesterday's
     # code twice and conclude the bug was somewhere else. codeload with a unique
     # query string is not cached the same way.
     $zip = Join-Path $target "src.zip"
     Invoke-WebRequest -UseBasicParsing -Headers @{ "Cache-Control" = "no-cache" } `
-        -Uri "https://codeload.github.com/$repo/zip/refs/heads/master?nocache=$([guid]::NewGuid())" `
+        -Uri "https://codeload.github.com/$repo/zip/refs/heads/main?nocache=$([guid]::NewGuid())" `
         -OutFile $zip
     Expand-Archive -Path $zip -DestinationPath $target -Force
-    Copy-Item -Path (Join-Path $target "cbitranscripts-master\*") -Destination $target -Recurse -Force
-    Remove-Item -Recurse -Force (Join-Path $target "cbitranscripts-master"), $zip
+    Copy-Item -Path (Join-Path $target "rejectionforms-main\*") -Destination $target -Recurse -Force
+    Remove-Item -Recurse -Force (Join-Path $target "rejectionforms-main"), $zip
 }
 
 Set-Location $target
@@ -52,9 +52,10 @@ Set-Location $target
 if ($commit) {
     Write-Host "Deploying: $commit" -ForegroundColor Cyan
 }
-$stamp = (Get-FileHash (Join-Path $target "main.py") -Algorithm SHA256).Hash.Substring(0, 12)
+$stamp = (Get-FileHash (Join-Path $target "transcripts\main.py") -Algorithm SHA256).Hash.Substring(0, 12)
 Write-Host "main.py on disk: $stamp" -ForegroundColor Cyan
 
+# The whole repository goes up; the service builds its root directory, /transcripts.
 railway up
 
 Write-Host ""
