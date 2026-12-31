@@ -161,12 +161,25 @@ h2{font-size:15px;font-weight:500;margin:1.5rem 0 1rem}
 .form-row input,.form-row select{padding:8px 10px;font-size:13px;border:1px solid #d4cfc6;border-radius:8px;font-family:inherit}
 .btn-pri{padding:8px 18px;background:#0f2644;color:#fff;border:none;border-radius:8px;font-size:13px;cursor:pointer;font-family:inherit}
 a{color:#0f2644;text-decoration:none;font-size:13px}
+.panel{border:1px solid #e0dcd4;border-radius:10px;margin:0 0 1.25rem;overflow:hidden}
+.panel-h{background:#faf9f7;padding:9px 14px;font-size:13px;font-weight:500;border-bottom:1px solid #e0dcd4}
+.panel-b{padding:12px 14px;font-size:12.5px;line-height:1.65}
+.ok{color:#16a34a;font-weight:600}.off{color:#dc2626;font-weight:600}
+.k{color:#6b6560}
+.due{margin:8px 0 0;border-top:1px solid #f0ece6;padding-top:8px}
+.due div{padding:2px 0}
+.mini{font-size:11.5px;color:#6b6560}
+button.lnk{font-family:inherit;font-size:12px;padding:4px 11px;border:1px solid #d4cfc6;
+  border-radius:20px;background:#fff;cursor:pointer}
+button.lnk:hover{background:#f4f2ee}
 </style></head><body>
 <div class="card">
   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1.5rem">
     <h1>Agent Management</h1>
     <a href="/">← Back to forms</a>
   </div>
+  <div id="rem-panel" class="panel"><div class="panel-h">Unsigned-document reminders</div>
+    <div id="rem-body" class="panel-b">Checking…</div></div>
   <table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Created</th>
     <th title="Documents that went a week without being signed">Unsigned warnings</th><th>Actions</th></tr></thead>
   <tbody>${rows}</tbody></table>
@@ -180,7 +193,87 @@ a{color:#0f2644;text-decoration:none;font-size:13px}
       <button class="btn-pri" type="submit">Add agent</button>
     </div>
   </form>
-</div></body></html>`;
+</div>
+<script>
+/* The three things that answer "is it working": whether it is on, when it last
+   looked, and what it is about to do. */
+function ago(t){
+  if(!t) return 'never';
+  var s = Math.round((Date.now() - new Date(t).getTime())/1000);
+  if(s < 90) return s + 's ago';
+  if(s < 5400) return Math.round(s/60) + ' min ago';
+  if(s < 172800) return Math.round(s/3600) + ' hr ago';
+  return Math.round(s/86400) + ' days ago';
+}
+function esc(v){ return String(v == null ? '' : v).replace(/[&<>"]/g,
+  function(c){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]; }); }
+
+async function loadReminders(){
+  var el = document.getElementById('rem-body');
+  try {
+    var r = await fetch('/api/esign/reminders/status');
+    if(r.status === 401 || r.status === 302) throw new Error('Sign in again to see this.');
+    var d = await r.json();
+    if(!d.success) throw new Error(d.error || 'Could not read the status');
+
+    var sc = d.schedule;
+    var hrs = sc.hours.map(function(h){
+      return (h % 12 === 0 ? 12 : h % 12) + (h < 12 ? 'am' : 'pm'); }).join(' and ');
+    var html = '';
+    html += '<div>' + (d.enabled ? '<span class="ok">On</span>' : '<span class="off">Off</span>') +
+      ' \u2014 an agent is emailed at ' + esc(hrs) + ' Pacific once a document has gone ' +
+      sc.afterDays + ' days unsigned, and warned every ' + sc.warnEveryDays +
+      ' days once it passes ' + sc.warnAtDays + '.</div>';
+    var hr12 = (d.hourNow % 12 === 0 ? 12 : d.hourNow % 12) + (d.hourNow < 12 ? 'am' : 'pm');
+    html += '<div class="k">Last checked ' + esc(ago(d.lastRunAt)) +
+      (d.lastRunAt ? '' : ' \u2014 no pass has been recorded yet') +
+      ' \u00b7 ' + (d.startedAt
+        ? 'the scheduler has been up ' + esc(ago(d.startedAt).replace(/ ago$/, ''))
+        : '<span class="off">the scheduler is not running in this process</span>') +
+      ' \u00b7 it is ' + esc(hr12) + ' Pacific now, ' +
+      (d.inWindowNow ? 'a sending hour' : 'not a sending hour') + '.</div>';
+    html += '<div class="k">Last 7 days: ' + d.sentLast7Days + ' email' +
+      (d.sentLast7Days === 1 ? '' : 's') + ' sent' +
+      (d.warnedLast7Days ? ', ' + d.warnedLast7Days + ' of them warning' +
+        (d.warnedLast7Days === 1 ? '' : 's') : '') +
+      ' \u00b7 ' + d.unsignedOverTwoDays +
+      ' document' + (d.unsignedOverTwoDays === 1 ? ' is' : 's are') + ' currently over 2 days unsigned.</div>';
+
+    if(d.dueNow.length){
+      html += '<div class="due"><strong>Queued for the next pass (' + d.dueNow.length + ')</strong>';
+      d.dueNow.forEach(function(x){
+        html += '<div>' + esc(x.title) + ' <span class="mini">\u00b7 ' + x.days +
+          ' days \u00b7 ' + esc(x.stage) + ' \u00b7 ' + esc(x.agent || 'no agent email') + '</span></div>';
+      });
+      html += '</div>';
+    } else {
+      html += '<div class="due">Nothing is due to be chased right now.</div>';
+    }
+    html += '<div style="margin-top:10px"><button class="lnk" id="rem-prev" type="button">' +
+      'Show what would be sent</button> <span id="rem-prev-out" class="mini"></span></div>';
+    el.innerHTML = html;
+
+    document.getElementById('rem-prev').addEventListener('click', async function(){
+      var out = document.getElementById('rem-prev-out');
+      out.textContent = 'checking\u2026';
+      try {
+        var p = await fetch('/api/esign/reminders/preview', { method: 'POST' });
+        var pd = await p.json();
+        if(!pd.success) throw new Error(pd.error || 'failed');
+        out.innerHTML = pd.wouldSend
+          ? pd.wouldSend + ' email' + (pd.wouldSend === 1 ? '' : 's') + ' would go out: ' +
+            pd.messages.map(function(m){ return esc(m.to) + ' \u2014 ' + esc(m.subject); }).join('; ') +
+            ' (nothing was sent)'
+          : 'nothing would be sent right now';
+      } catch(e){ out.textContent = e.message; }
+    });
+  } catch(e){
+    el.innerHTML = '<span class="off">' + esc(e.message) + '</span>';
+  }
+}
+loadReminders();
+</script>
+</body></html>`;
 }
 
 module.exports = router;

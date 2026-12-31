@@ -183,6 +183,80 @@ router.get('/email-status', requireAuth, async (req, res) => {
   }
 });
 
+/* Whether the chasing is actually happening.
+ *
+ * The schedule, when it last ran and what it did, and what is queued for the
+ * next pass. A background job with nothing to show for itself cannot be told
+ * apart from one that is not running, which is the whole question. */
+router.get('/reminders/status', requireAuth, async (req, res) => {
+  try {
+    const rem = require('../services/reminders');
+    const { rows: runs } = await db.query(
+      `SELECT job, ran_at, considered, sent, warned, skipped, error
+         FROM job_runs WHERE job = 'agent_nudges' ORDER BY ran_at DESC LIMIT 20`);
+    const { rows: last } = await db.query(
+      `SELECT MAX(ran_at) AS at FROM job_runs WHERE job = 'agent_nudges'`);
+    const { rows: did } = await db.query(
+      `SELECT COALESCE(SUM(sent), 0)::int AS sent, COALESCE(SUM(warned), 0)::int AS warned
+         FROM job_runs WHERE job = 'agent_nudges' AND ran_at > NOW() - INTERVAL '7 days'`);
+
+    // What the next pass would pick up, worked out the same way the pass does.
+    const due = await rem.dueAgentNudges();
+    const { rows: waiting } = await db.query(
+      `SELECT COUNT(*)::int AS n FROM envelopes
+        WHERE status = 'sent' AND archived_at IS NULL
+          AND COALESCE(sent_at, created_at) < NOW() - INTERVAL '2 days'`);
+    const { rows: agents } = await db.query(
+      `SELECT name, email, warning_count, warning_last_at FROM agents
+        WHERE warning_count > 0 ORDER BY warning_count DESC, name`);
+
+    res.json({ success: true,
+      enabled: rem.nudgesEnabled(),
+      schedule: { hours: rem.NUDGE_HOURS, timezone: rem.TZ, afterDays: rem.NUDGE_AFTER,
+                  warnAtDays: rem.WARN_AT, warnEveryDays: rem.WARN_EVERY },
+      hourNow: rem.localHour(),
+      inWindowNow: rem.NUDGE_HOURS.indexOf(rem.localHour()) > -1,
+      startedAt: rem.startedAt(),
+      lastRunAt: last[0] && last[0].at,
+      sentLast7Days: did[0].sent, warnedLast7Days: did[0].warned,
+      unsignedOverTwoDays: waiting[0].n,
+      dueNow: due.map((e) => ({
+        id: e.id, title: e.title, agent: e.agent_name || e.agent_email,
+        days: Math.floor(Number(e.age_days)),
+        stage: Number(e.age_days) >= rem.WARN_AT ? 'warning' : 'reminder',
+        nudges: e.agent_nudge_count, warnings: e.agent_warning_count })),
+      runs, agents });
+  } catch (e) {
+    console.error('reminder status:', e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+/* A dry run: exactly what the next pass would send, without sending it. The
+   point is to be able to answer the question today rather than at 9am. */
+router.post('/reminders/preview', requireAuth, async (req, res) => {
+  try {
+    const rem = require('../services/reminders');
+    const due = await rem.dueAgentNudges();
+    const out = [];
+    for (const e of due) {
+      const { rows: who } = await db.query(
+        `SELECT name FROM envelope_recipients
+          WHERE envelope_id = $1 AND status <> 'signed' ORDER BY routing_order, id`, [e.id]);
+      const days = Math.floor(Number(e.age_days));
+      const stage = Number(e.age_days) >= rem.WARN_AT ? 'warning' : 'reminder';
+      out.push({ id: e.id, title: e.title, days, stage,
+        to: e.agent_email || e.agent_login_email || null,
+        waitingOn: who.map((r) => r.name),
+        subject: (stage === 'warning' ? 'Still unsigned after ' + days + ' days \u2014 ' : 'Unsigned: ') + e.title });
+    }
+    res.json({ success: true, wouldSend: out.length, messages: out, sent: false });
+  } catch (e) {
+    console.error('reminder preview:', e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
 /* A document from the fortnight when saving was broken may be the only copy
    of a form that was never saved: the rebuild reads its original bytes to put
    the submission back. Releasing those would destroy the thing the rebuild

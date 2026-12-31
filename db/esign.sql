@@ -186,3 +186,20 @@ DROP TABLE IF EXISTS esign_field_layouts;
 -- finished and filed.
 ALTER TABLE envelopes ALTER COLUMN file_bytes DROP NOT NULL;
 ALTER TABLE envelopes ADD COLUMN IF NOT EXISTS original_dropped_at TIMESTAMPTZ;
+
+-- What the schedulers did, so "is it working" has an answer.
+--
+-- A background job that leaves no trace cannot be told apart from one that
+-- never ran. Each pass writes a row here: when it ran, what it looked at, what
+-- it sent, and what went wrong if anything. Kept small by pruning on write.
+CREATE TABLE IF NOT EXISTS job_runs (
+  id          SERIAL PRIMARY KEY,
+  job         TEXT NOT NULL,
+  ran_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  considered  INTEGER NOT NULL DEFAULT 0,
+  sent        INTEGER NOT NULL DEFAULT 0,
+  warned      INTEGER NOT NULL DEFAULT 0,
+  skipped     TEXT,
+  error       TEXT
+);
+CREATE INDEX IF NOT EXISTS job_runs_job_at ON job_runs (job, ran_at DESC);
