@@ -128,8 +128,11 @@ function registerCentralPortal(app,db,env=process.env) {
       if(!agent) return res.status(200).send(loginPage(cfg(req),req.query.error==='1'));
       if(!tokenOK(req.session.cbiPortalCsrf)){req.session.cbiPortalCsrf=random();await save(req.session);}
       const c=cfg(req);
+      // The CSRF-protected logout POST redirects only to this configured companion origin.
+      const logoutOrigin = env.CBI_CENTRAL_LOGOUT_ENABLED==='true' && c.transcripts ? ' '+c.transcripts : '';
+      res.set('Content-Security-Policy', `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'${logoutOrigin}; frame-ancestors 'none'; base-uri 'none'`);
       if(c.workspace) {
-        res.set('Content-Security-Policy', `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-src 'self' ${c.transcripts}; frame-ancestors 'none'; base-uri 'none'`);
+        res.set('Content-Security-Policy', `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'${logoutOrigin}; frame-src 'self' ${c.transcripts}; frame-ancestors 'none'; base-uri 'none'`);
         return res.send(workspacePage(c,agent,req.session.cbiPortalCsrf));
       }
       res.send(dashboard(c,agent,req.session.cbiPortalCsrf));
