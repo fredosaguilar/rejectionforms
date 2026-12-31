@@ -63,9 +63,13 @@ from zoom_agency_utils import (
     search_agency_zoom_leads,
 )
 
+from door import Door, PublicFiles
+
 models.Base.metadata.create_all(bind=engine)
 
-app = FastAPI(title="Admin Panel API")
+# No public description of the API: it is not for anyone outside the agency.
+app = FastAPI(title="Admin Panel API", docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(Door)
 
 
 def _build_fingerprint() -> str:
@@ -817,7 +821,7 @@ def _trigger_n8n_webhook_after_delay():
 
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-app.mount("/static", StaticFiles(directory=os.path.join(BASE_DIR, "static")), name="static")
+app.mount("/static", PublicFiles(directory=os.path.join(BASE_DIR, "static")), name="static")
 templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
 
 

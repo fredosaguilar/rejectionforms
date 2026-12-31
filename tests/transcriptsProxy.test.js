@@ -97,3 +97,10 @@ test('says so when the service is down', async () => {
   const r = await send('GET', '/admin/transcripts', page); process.env.TRANSCRIPTS_BASE_URL = was;
   assert.equal(r.status, 502); assert.match(r.body.toString(), /not available right now/);
 });
+test('proves itself to the service, and passes on no key a browser sends', async () => {
+  session = { agentId: 1 }; allowed = true;
+  await send('GET', '/admin/transcripts', { ...page, 'x-cbi-hub-key': 'forged', 'x-cbi-workflow-key': 'forged' });
+  assert.equal(seen.headers['x-cbi-hub-key'], undefined); assert.equal(seen.headers['x-cbi-workflow-key'], undefined);
+  process.env.CBI_HUB_KEY = 'k'; await send('GET', '/admin/transcripts', { ...page, 'x-cbi-hub-key': 'forged' }); delete process.env.CBI_HUB_KEY;
+  assert.equal(seen.headers['x-cbi-hub-key'], 'k');
+});
