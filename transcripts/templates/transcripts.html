@@ -1,0 +1,748 @@
+{% extends "base.html" %}
+
+{% block title %}Transcripts{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="/static/css/transcripts.css">
+<style>
+    /* base.css styles every button as white-on-accent, so these need to win outright */
+    .table-container .az-button {
+        display: inline; background: none; border: none; box-shadow: none;
+        padding: 0; margin: 2px 0 0; font-size: 11px; line-height: 1.3;
+        color: var(--accent); text-decoration: underline; cursor: pointer;
+        white-space: nowrap;
+    }
+    .table-container .az-button:hover { background: none; transform: none; box-shadow: none; opacity: 0.75; }
+    .client-name-cell { display: flex; flex-direction: column; gap: 2px; }
+    .az-linked { font-weight: 600; }
+    .az-unlinked { opacity: 0.9; }
+    .assign-select { max-width: 100%; }
+    .az-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.45); z-index: 900; }
+    .az-modal { display: none; position: fixed; z-index: 901; top: 50%; left: 50%; transform: translate(-50%,-50%);
+                width: min(560px, 92vw); max-height: 80vh; overflow: auto; padding: 20px;
+                border-radius: 10px; background: #fff; color: #111; box-shadow: 0 12px 40px rgba(0,0,0,0.3); }
+    @media (prefers-color-scheme: dark) { .az-modal { background: #1f2530; color: #f2f4f7; } }
+    .az-modal h3 { margin: 0 0 12px; }
+    .az-modal input[type=text], .az-modal input[type=email] { width: 100%; padding: 8px; box-sizing: border-box; }
+    .email-send-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0 4px; }
+    .email-send-row input { flex: 1 1 200px; }
+    .email-send-row label { font-size: 0.82rem; font-weight: 600; white-space: nowrap; }
+    .email-assign-row { border-top: 1px solid rgba(128,128,128,0.25); padding-top: 12px; margin-top: 14px; }
+    .email-assign-row select { flex: 1 1 200px; padding: 8px; }
+    /* A send that cannot happen should look like one, the same way the delete
+       button does -- a live-looking button that ignores the click reads as a
+       broken page rather than as a missing address. */
+    .email-send-row button:disabled { background: #ccc; cursor: not-allowed; }
+    .email-send-note { font-size: 0.78rem; opacity: 0.8; line-height: 1.5; }
+    .email-send-note.warn { color: #b45309; opacity: 1; font-weight: 600; }
+    .az-row { display: flex; gap: 10px; align-items: center; padding: 8px 0;
+              border-bottom: 1px solid rgba(128,128,128,0.25); }
+    .az-actions { display: flex; gap: 8px; margin-top: 14px; justify-content: flex-end; align-items: center; }
+    .email-preview-meta { font-size: 0.82rem; opacity: 0.85; line-height: 1.6; margin-bottom: 10px; }
+    .email-preview-meta .warn { color: #b45309; font-weight: 600; }
+    /* Pre, because what a client receives is plain text: the line breaks in it
+       are part of the message rather than something a browser should reflow. */
+    .email-preview-body { white-space: pre-wrap; word-wrap: break-word; font-family: inherit;
+                          font-size: 0.86rem; line-height: 1.5; margin: 0; padding: 12px;
+                          border-radius: 8px; background: rgba(128,128,128,0.10); }
+</style>
+{% endblock %}
+
+{% block content %}
+
+{% if request.query_params.get("reprocessing") %}
+<div class="notice success" style="margin-bottom:12px;">
+    Call queued for reprocessing. It will reappear here once the next sync transcribes it again,
+    and the sync will keep looking for it until it does.
+</div>
+{% endif %}
+
+{% if request.query_params.get("rescanning") %}
+<div class="notice success" style="margin-bottom:12px;">
+    Rescan started. Calls from that date onward will be fetched again over the next few syncs;
+    calls already saved are skipped automatically.
+</div>
+{% endif %}
+
+{% if request.query_params.get("deleted") %}
+<div class="notice success" style="margin-bottom:12px;">
+    Deleted {{ request.query_params.get("deleted") }} call(s) and their recordings.
+</div>
+{% endif %}
+
+{% if request.query_params.get("error") %}
+<div class="notice" style="margin-bottom:12px; background:#fde8e8; color:#9b1c1c; padding:10px 14px; border-radius:6px;">
+    {{ request.query_params.get("error") }}
+</div>
+{% endif %}
+
+<section class="transcript-page">
+    <div class="page-header">
+        <div>
+            <h2>Transcriptions</h2>
+            <p class="page-subtitle">Call recordings processed and analyzed by AI.</p>
+        </div>
+        <div class="bulk-actions">
+            <button id="deleteSelectedBtn" class="danger-button" onclick="deleteSelected()" disabled>
+                Delete Selected (<span id="selectedCount">0</span>)
+            </button>
+        </div>
+    </div>
+
+<div class="stats-row">
+    <div class="stat-card">
+        <div class="stat-label">Total</div>
+        <div class="stat-value">{{ total_all }}</div>
+    </div>
+    <div class="stat-card teal">
+        <div class="stat-label">Approved</div>
+        <div class="stat-value">{{ approved_count }}</div>
+    </div>
+    <div class="stat-card gold">
+        <div class="stat-label">Pending</div>
+        <div class="stat-value">{{ pending_count }}</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-label">Matching filters</div>
+        <div class="stat-value">{{ total_filtered }}</div>
+    </div>
+</div>
+
+<form method="get" action="/admin/transcripts" class="search-bar" style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+    <input type="text" name="q" id="searchInput" value="{{ filters.q }}"
+           placeholder="Search client, number, recording ID…" style="flex:1; min-width:220px;">
+    <select name="status">
+        <option value="">All statuses</option>
+        <option value="pending" {% if filters.status == 'pending' %}selected{% endif %}>Pending</option>
+        <option value="approved" {% if filters.status == 'approved' %}selected{% endif %}>Approved</option>
+    </select>
+    <select name="assigned_to">
+        {# The default is the agent's own work plus anything unclaimed. Named
+           rather than blank, so it is obvious the list is filtered. #}
+        <option value="">{% if viewer_extension %}My calls and unassigned{% else %}All assignees{% endif %}</option>
+        <option value="all" {% if filters.assigned_to == 'all' %}selected{% endif %}>All assignees</option>
+        <option value="unassigned" {% if filters.assigned_to == 'unassigned' %}selected{% endif %}>Unassigned</option>
+        {% for agent in agents %}
+        <option value="{{ agent.id }}" {% if filters.assigned_to == agent.id %}selected{% endif %}>{{ agent.name }}</option>
+        {% endfor %}
+    </select>
+    <input type="date" name="date_from" value="{{ filters.date_from }}" title="From date">
+    <input type="date" name="date_to" value="{{ filters.date_to }}" title="To date">
+    <button type="submit">Filter</button>
+    <a href="/admin/transcripts">Clear</a>
+</form>
+
+<details style="margin: 0 0 14px;">
+    <summary style="cursor:pointer; font-size:0.88rem; opacity:0.85;">Missing a call?</summary>
+    <form method="post" action="/admin/rescan"
+          style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:10px;">
+        <span style="font-size:0.88rem;">Fetch every call again from</span>
+        <input type="date" name="rescan_from" required>
+        <button type="submit">Rescan</button>
+        <span style="font-size:0.82rem; opacity:0.75;">
+            Calls already saved are skipped, so this only fills in what is missing.
+        </span>
+    </form>
+</details>
+
+{% if transcripts and transcripts|length > 0 %}
+
+<div class="table-container">
+    <table>
+        <thead>
+            <tr>
+                <th><input type="checkbox" id="selectAll" onchange="toggleAll(this)" title="Select all"></th>
+                <th>#</th>
+                <th>Assigned To</th>
+                <th>Handled By</th>
+                <th>Client Name</th>
+                <th>Client Number</th>
+                <th>Call Time</th>
+                <th>Status</th>
+                <th>View Details</th>
+                <th>Delete</th>
+            </tr>
+        </thead>
+
+        <tbody>
+            {% for item in transcripts %}
+            <tr class="transcript-row">
+                <td class="cell-select"><input type="checkbox" class="row-checkbox" value="{{ item.id }}" onchange="updateCount()"></td>
+                <td class="cell-index">{{ row_offset + loop.index }}</td>
+                <td data-label="Assigned to">
+                    <select class="assign-select" data-transcript-id="{{ item.id }}"
+                            onchange="assignTranscript('{{ item.id }}', this.value)">
+                        <option value="">— unassigned —</option>
+                        {% for agent in agents %}
+                        <option value="{{ agent.id }}" {% if item.assigned_to == agent.id %}selected{% endif %}>{{ agent.name }}</option>
+                        {% endfor %}
+                    </select>
+                </td>
+                <td data-label="Handled by">
+                    {% if item.extension_number %}
+                    {{ item.extension_name or "Ext." }}<br><small>ext. {{ item.extension_number }}</small>
+                    {% if item.queue_name %}<br><small>via {{ item.queue_name }}</small>{% endif %}
+                    {% else %}
+                    {{ item.owner_id }}
+                    {% endif %}
+                </td>
+                <td class="client-name-cell" data-label="Client" id="az-cell-{{ item.id }}"
+                    data-client-name="{{ item.client_name or '-' }}">
+                    {% if item.agency_zoom_customer_name %}
+                    <span class="az-linked" title="Linked Agency Zoom {{ item.agency_zoom_customer_type or 'customer' }}">
+                        {{ item.agency_zoom_customer_name }}
+                    </span>
+                    <button type="button" class="az-button"
+                            onclick="azOpen('{{ item.id }}', '{{ item.client_number or '' }}')">change</button>
+                    {% else %}
+                    <span class="az-unlinked">{{ item.client_name or "-" }}</span>
+                    <button type="button" class="az-button"
+                            onclick="azOpen('{{ item.id }}', '{{ item.client_number or '' }}')">find in AZ</button>
+                    {% endif %}
+                    {% if item.on_behalf_of_client %}<br><small class="on-behalf" title="Call with a carrier or mortgagee on the client's behalf">call with {{ item.other_party or "third party" }}</small>{% endif %}
+                </td>
+                <td data-label="Number">{{ item.client_number or "-" }}</td>
+                <td class="call-time" data-label="Call time">{{ item.start_time | call_time }}</td>
+
+                <td data-label="Status">
+                    <span class="status {{ item.status.value }}">{{ item.status.value }}</span>
+                </td>
+
+                <td class="cell-actions">
+                    <a href="/user/transcripts/{{ item.id }}" class="detail-link">View Details</a>
+                    <br>
+                    <button type="button" class="az-button"
+                            onclick="emailPreview('{{ item.id }}')">Preview email</button>
+                    {% if item.file_link or item.recordingID %}
+                    <br>
+                    <a href="/api/transcripts/{{ item.id }}/audio?download=true" class="az-button download-link" download>Download audio</a>
+                    {% endif %}
+                </td>
+
+                <td class="cell-delete">
+                    <form method="post" action="/admin/transcripts/{{ item.id }}/delete" onsubmit="return confirm('Delete this transcript?');">
+                        <button type="submit" class="danger-button danger-button-small">Delete</button>
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+{% if pages > 1 %}
+<div class="pagination" style="display:flex; gap:8px; align-items:center; justify-content:center; margin:16px 0;">
+    {% if page > 1 %}
+    <a href="/admin/transcripts?page={{ page - 1 }}{% if base_query_string %}&{{ base_query_string }}{% endif %}">&larr; Previous</a>
+    {% endif %}
+    <span>Page {{ page }} of {{ pages }} ({{ total_filtered }} records)</span>
+    {% if page < pages %}
+    <a href="/admin/transcripts?page={{ page + 1 }}{% if base_query_string %}&{{ base_query_string }}{% endif %}">Next &rarr;</a>
+    {% endif %}
+</div>
+{% endif %}
+
+{% else %}
+<div class="empty">No transcripts match these filters.</div>
+{% endif %}
+</section>
+
+<div class="az-overlay" id="azOverlay" onclick="azClose()"></div>
+<div class="az-modal" id="azModal" role="dialog" aria-modal="true" aria-labelledby="azModalTitle">
+    <h3 id="azModalTitle">Find in Agency Zoom</h3>
+    <p style="margin:0 0 10px; font-size:0.85rem; opacity:0.8;">
+        Search customers and leads by phone, name, or email, then link the right record to this call.
+    </p>
+    <input type="text" id="azModalQuery" placeholder="Phone, name, or email…"
+           onkeydown="if (event.key === 'Enter') azModalSearch();">
+    <label style="display:block; margin-top:10px; font-size:0.85rem;">
+        <input type="checkbox" id="azApplyAll">
+        Also link every other call from this number (leave off to link only this call)
+    </label>
+    <div class="az-actions">
+        <button type="button" onclick="azModalSearch()">Search</button>
+        <button type="button" onclick="azModalLink('', '', '')">Unlink</button>
+        <button type="button" onclick="azClose()">Close</button>
+    </div>
+    <div id="azModalResults" style="margin-top:12px;"></div>
+</div>
+
+<div class="az-overlay" id="emailOverlay" onclick="emailClose()"></div>
+<div class="az-modal" id="emailModal" role="dialog" aria-modal="true" aria-labelledby="emailModalTitle">
+    <h3 id="emailModalTitle">File note email</h3>
+    <div id="emailPreviewMeta" class="email-preview-meta"></div>
+    <pre id="emailPreviewBody" class="email-preview-body"></pre>
+
+    <!-- The address is editable here, not only on the call page. A client the
+         CRM has no email for is the ordinary case this exists for: the agent
+         has the address in front of them, and the alternative was opening the
+         call in another tab to type the same thing. -->
+    <div class="email-send-row">
+        <label for="emailPreviewTo">Send to</label>
+        <input type="email" id="emailPreviewTo" placeholder="client@example.com"
+               oninput="emailRefreshSendButton()">
+        <button type="button" id="emailPreviewSend" onclick="emailSend()">Send Email</button>
+    </div>
+    <div id="emailPreviewNote" class="email-send-note"></div>
+
+    <!-- Reading the note is often when it becomes clear whose call this is, so
+         it can be handed over from here instead of closing and finding the row -->
+    <div class="email-send-row email-assign-row">
+        <label for="emailPreviewAssign">Assign to</label>
+        <select id="emailPreviewAssign" onchange="emailAssign(this)">
+            <option value="">— unassigned —</option>
+            {% for agent in agents %}
+            <option value="{{ agent.id }}">{{ agent.name }}</option>
+            {% endfor %}
+        </select>
+    </div>
+    <div id="emailAssignNote" class="email-send-note"></div>
+
+    <div class="az-actions">
+        <a id="emailPreviewOpen" class="detail-link" href="#">Open the call to edit the wording</a>
+        <button type="button" onclick="emailClose()">Close</button>
+    </div>
+</div>
+
+<script>
+    function toggleAll(checkbox) {
+        document.querySelectorAll('.row-checkbox').forEach(cb => {
+            cb.checked = checkbox.checked;
+        });
+        updateCount();
+    }
+
+    function updateCount() {
+        const checked = document.querySelectorAll('.row-checkbox:checked').length;
+        document.getElementById('selectedCount').textContent = checked;
+        document.getElementById('deleteSelectedBtn').disabled = checked === 0;
+
+        const total = document.querySelectorAll('.row-checkbox').length;
+        document.getElementById('selectAll').checked = checked === total && total > 0;
+        document.getElementById('selectAll').indeterminate = checked > 0 && checked < total;
+    }
+
+    function deleteSelected() {
+        const checked = [...document.querySelectorAll('.row-checkbox:checked')];
+        if (checked.length === 0) return;
+
+        // Typed rather than clicked, because these calls and their recordings
+        // cannot be brought back.
+        const typed = prompt(
+            `This permanently deletes ${checked.length} call${checked.length === 1 ? '' : 's'} ` +
+            `and their recordings. It cannot be undone.\n\nType DELETE to confirm:`);
+        if (typed === null) return;
+        if (typed.trim() !== 'DELETE') {
+            alert('Not deleted. You must type DELETE exactly.');
+            return;
+        }
+
+        const form = document.createElement('form');
+        form.method = 'POST';
+        form.action = '/admin/transcripts/bulk-delete';
+
+        checked.forEach(cb => {
+            const input = document.createElement('input');
+            input.type = 'hidden';
+            input.name = 'ids';
+            input.value = cb.value;
+            form.appendChild(input);
+        });
+
+        const confirmation = document.createElement('input');
+        confirmation.type = 'hidden';
+        confirmation.name = 'confirmation';
+        confirmation.value = 'DELETE';
+        form.appendChild(confirmation);
+
+        document.body.appendChild(form);
+        form.submit();
+    }
+
+    function filterTable() {
+        const q = document.getElementById('searchInput').value.toLowerCase();
+        document.querySelectorAll('tbody tr').forEach(row => {
+            row.style.display = row.textContent.toLowerCase().includes(q) ? '' : 'none';
+        });
+    }
+
+    async function assignTranscript(id, userId) {
+        const formData = new FormData();
+        formData.append('assigned_to', userId);
+        try {
+            const res = await fetch(`/admin/transcripts/${id}/assign`, {
+                method: 'POST',
+                body: formData
+            });
+            if (!res.ok) throw new Error();
+            return true;
+        } catch (e) {
+            alert('Failed to save assignment. Please try again.');
+            return false;
+        }
+    }
+
+    function rowAssignSelect(transcriptId) {
+        return document.querySelector(`.assign-select[data-transcript-id="${transcriptId}"]`);
+    }
+
+    async function emailAssign(picker) {
+        const transcriptId = emailPreviewTranscriptId;
+        if (!transcriptId) return;
+        const row = rowAssignSelect(transcriptId);
+        const previous = row ? row.value : '';
+        const note = document.getElementById('emailAssignNote');
+        note.textContent = 'Saving…';
+        if (await assignTranscript(transcriptId, picker.value)) {
+            if (row) row.value = picker.value;
+            const name = picker.selectedOptions[0] ? picker.selectedOptions[0].textContent : '';
+            note.textContent = picker.value ? `Assigned to ${name}.` : 'Unassigned.';
+        } else {
+            picker.value = previous;
+            note.textContent = '';
+        }
+    }
+
+    let azCurrentTranscriptId = null;
+
+    function azOpen(transcriptId, phone) {
+        azCurrentTranscriptId = transcriptId;
+        document.getElementById('azModalQuery').value = phone || '';
+        document.getElementById('azModalResults').textContent = '';
+        // Off every time, so a bulk link is always a deliberate choice
+        document.getElementById('azApplyAll').checked = false;
+        document.getElementById('azOverlay').style.display = 'block';
+        document.getElementById('azModal').style.display = 'block';
+        document.getElementById('azModalQuery').focus();
+        if (phone) azModalSearch();
+    }
+
+    function azClose() {
+        azCurrentTranscriptId = null;
+        document.getElementById('azOverlay').style.display = 'none';
+        document.getElementById('azModal').style.display = 'none';
+    }
+
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape') { azClose(); emailClose(); }
+    });
+
+    const EMAIL_PATTERN = /^[^@\s]+@[^@\s.]+(\.[^@\s.]+)+$/;
+
+    let emailPreviewTranscriptId = null;
+    let emailPreviewState = null;
+
+    function emailClose() {
+        emailPreviewTranscriptId = null;
+        emailPreviewState = null;
+        document.getElementById('emailOverlay').style.display = 'none';
+        document.getElementById('emailModal').style.display = 'none';
+    }
+
+    // The server decided what stops this going out before the agent typed
+    // anything, so the one blocker they can clear here -- a missing address --
+    // is reconsidered against the box. Every other blocker still stands.
+    function emailLooksSendable() {
+        if (!emailPreviewState) return false;
+        const typed = document.getElementById('emailPreviewTo').value.trim();
+        if (!EMAIL_PATTERN.test(typed)) return false;
+        if (!(emailPreviewState.body || '').trim()) return false;
+        return emailPreviewState.can_send || emailPreviewState.needs_address;
+    }
+
+    function emailRefreshSendButton() {
+        const sendable = emailLooksSendable();
+        const button = document.getElementById('emailPreviewSend');
+        if (button) button.disabled = !sendable;
+        emailRenderSendNote(sendable);
+    }
+
+    async function emailPreview(transcriptId) {
+        const meta = document.getElementById('emailPreviewMeta');
+        const body = document.getElementById('emailPreviewBody');
+        emailPreviewTranscriptId = transcriptId;
+        emailPreviewState = null;
+        document.getElementById('emailPreviewOpen').href = `/user/transcripts/${transcriptId}`;
+        const rowAssign = rowAssignSelect(transcriptId);
+        document.getElementById('emailPreviewAssign').value = rowAssign ? rowAssign.value : '';
+        document.getElementById('emailAssignNote').textContent = '';
+        document.getElementById('emailOverlay').style.display = 'block';
+        document.getElementById('emailModal').style.display = 'block';
+        document.getElementById('emailPreviewTo').value = '';
+        document.getElementById('emailPreviewNote').textContent = '';
+        document.getElementById('emailPreviewNote').classList.remove('warn');
+        emailRefreshSendButton();
+        meta.textContent = '';
+        body.textContent = 'Loading…';
+
+        let data = null;
+        try {
+            const response = await fetch(`/api/transcripts/${transcriptId}/note-email/preview`);
+            if (!response.ok) {
+                body.textContent = response.status === 401
+                    ? 'Your session expired. Log in again to see the preview.'
+                    : `Could not load the preview (error ${response.status}).`;
+                return;
+            }
+            data = await response.json();
+        } catch (error) {
+            body.textContent = 'Could not reach the server to load the preview.';
+            return;
+        }
+
+        // Whether these words have already gone to the client is the first thing
+        // worth knowing, so it is said before the message rather than after it.
+        const lines = [];
+        if (data.state === 'sent') {
+            const when = data.sent_at ? new Date(data.sent_at + 'Z').toLocaleString() : '';
+            lines.push(`<span class="warn">Sent${when ? ' ' + when : ''}.</span> This is what the client received.`);
+        } else if (data.already_sent) {
+            const when = data.sent_at ? new Date(data.sent_at + 'Z').toLocaleString() : '';
+            lines.push(`<span class="warn">Already sent${when ? ' ' + when : ''}</span>, and there is a newer unsent draft below.`);
+        } else if (data.state === 'draft') {
+            lines.push('<span class="warn">Unsent draft.</span> This is what would go.');
+        } else if (data.state === 'no note on this call') {
+            lines.push('<span class="warn">No CRM note on this call yet, so there is nothing to send.</span>');
+        } else {
+            lines.push('Not drafted yet. This is what drafting would produce.');
+        }
+        lines.push(`<b>From:</b> ${escapeHtml(data.from_email || '')}`);
+        // With nothing on file the Send to box directly below is the To line,
+        // and printing an empty one above it only contradicts what gets typed
+        if (data.to_email) lines.push(`<b>To:</b> ${escapeHtml(data.to_email)}`);
+        lines.push(`<b>Subject:</b> ${escapeHtml(data.subject || '')}`);
+        if (data.language_name && data.language_name !== 'English') {
+            lines.push(`<b>Language:</b> ${escapeHtml(data.language_name)} and English, `
+                + (data.language_source === 'chosen' ? 'set for this client'
+                   : data.language_source === 'tag' ? 'from the Agency Zoom tag' : 'from the language of the call'));
+        } else if (data.language_source === 'tag' || data.language_source === 'chosen') {
+            lines.push('<b>Language:</b> English only, ' + (data.language_source === 'chosen' ? 'set for this client' : 'from the Agency Zoom tag'));
+        }
+        meta.innerHTML = lines.join('<br>');
+        body.textContent = data.body || '(nothing to preview)';
+
+        emailPreviewState = data;
+        document.getElementById('emailPreviewTo').value = data.to_email || '';
+        emailRefreshSendButton();
+    }
+
+    function emailRenderSendNote(sendable) {
+        const note = document.getElementById('emailPreviewNote');
+        const data = emailPreviewState;
+        if (!data) {
+            note.textContent = '';
+            note.classList.remove('warn');
+            return;
+        }
+
+        // A missing address is not a refusal, it is the box above -- so it is
+        // said as an instruction, and it stops being said at all the moment one
+        // is typed, rather than leaving amber over an address that is right
+        const missing = Boolean(data.needs_address) && !sendable;
+        const otherBlocker = data.needs_address ? '' : (data.blocked_reason || '');
+        let message;
+        if (missing) {
+            message = 'No email address on file for this client. Type one above to send it anyway.';
+        } else if (otherBlocker) {
+            message = otherBlocker;
+        } else if (data.already_sent) {
+            message = 'Already sent. Sending again emails the client a second copy.';
+        } else {
+            message = 'Sends the message above, exactly as it reads, from '
+                + (data.from_email || 'the agency address') + '.';
+        }
+        note.textContent = message;
+        note.classList.toggle('warn', Boolean(missing || otherBlocker));
+    }
+
+    async function emailSend() {
+        if (!emailPreviewTranscriptId || !emailPreviewState) return;
+        const to = document.getElementById('emailPreviewTo').value.trim();
+        if (!EMAIL_PATTERN.test(to)) {
+            alert('Type an email address before sending.');
+            return;
+        }
+        const again = emailPreviewState.already_sent
+            ? 'This note has already been emailed. Send it again to ' : 'Email these notes to ';
+        if (!confirm(`${again}${to}?\n\n${emailPreviewState.body || ''}`)) return;
+
+        const button = document.getElementById('emailPreviewSend');
+        const note = document.getElementById('emailPreviewNote');
+        button.disabled = true;
+        button.textContent = 'Sending…';
+        try {
+            const response = await fetch(
+                `/api/transcripts/${emailPreviewTranscriptId}/note-email/send`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ to_email: to }),
+                });
+            let data = null;
+            try { data = await response.json(); } catch (err) { /* no body */ }
+            button.textContent = 'Send Email';
+
+            if (!response.ok) {
+                // Re-enable first: the refresh redraws this line, so the reason
+                // the send failed has to be written after it, not before
+                emailRefreshSendButton();
+                note.textContent = response.status === 401
+                    ? 'Your session expired. Log in again, then send the email.'
+                    : ((data && (data.detail || data.message)) || 'The email could not be sent.');
+                note.classList.add('warn');
+                return;
+            }
+            // Redraw from the server so the modal shows what actually went, and
+            // so a second press is a deliberate second copy rather than a slip
+            await emailPreview(emailPreviewTranscriptId);
+            note.textContent = `Sent to ${to}.`;
+            note.classList.remove('warn');
+        } catch (error) {
+            button.textContent = 'Send Email';
+            emailRefreshSendButton();
+            note.textContent = 'Could not reach the server to send the email.';
+            note.classList.add('warn');
+        }
+    }
+
+    function escapeHtml(value) {
+        const holder = document.createElement('div');
+        holder.textContent = value;
+        return holder.innerHTML;
+    }
+
+    async function azModalSearch() {
+        if (!azCurrentTranscriptId) return;
+        const query = document.getElementById('azModalQuery').value.trim();
+        const results = document.getElementById('azModalResults');
+        results.textContent = 'Searching…';
+        try {
+            const res = await fetch(
+                `/api/transcripts/${azCurrentTranscriptId}/agencyzoom/search?q=${encodeURIComponent(query)}`);
+            if (!res.ok) {
+                let detail = '';
+                try { detail = (await res.json()).detail || ''; } catch (e) { /* no body */ }
+                results.textContent = detail || 'Agency Zoom search failed.';
+                return;
+            }
+            const data = await res.json();
+            results.textContent = '';
+            if (!data.results || data.results.length === 0) {
+                results.innerHTML =
+                    '<i>Nothing found by phone, client name, or caller name. Try a different spelling, ' +
+                    'a business name, or an email address.</i>';
+                return;
+            }
+
+            const summary = document.createElement('div');
+            summary.style.cssText = 'font-size:0.82rem; opacity:0.8; margin-bottom:6px;';
+            summary.textContent =
+                `${data.results.length} result${data.results.length === 1 ? '' : 's'}` +
+                (data.query_label ? ` matched on ${data.query_label}: "${data.query}"` : '');
+            results.appendChild(summary);
+
+            data.results.forEach(record => {
+                const row = document.createElement('div');
+                row.className = 'az-row';
+
+                const info = document.createElement('div');
+                info.style.flex = '1';
+                const title = document.createElement('b');
+                title.textContent = record.name || '(no name)';
+                info.appendChild(title);
+                info.appendChild(document.createTextNode(` — ${record.type} #${record.id}`));
+                if (record.exact_phone) {
+                    const badge = document.createElement('span');
+                    badge.textContent = ' phone matches this call';
+                    badge.style.cssText = 'font-size:0.72rem; color:#15825a; font-weight:600;';
+                    info.appendChild(badge);
+                }
+                info.appendChild(document.createElement('br'));
+                const sub = document.createElement('small');
+                sub.textContent = (record.phone || 'no phone') + (record.email ? ' · ' + record.email : '');
+                info.appendChild(sub);
+
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.textContent = 'Link';
+                button.addEventListener('click',
+                    () => azModalLink(record.id, record.type, record.name || ''));
+
+                row.appendChild(info);
+                row.appendChild(button);
+                results.appendChild(row);
+            });
+        } catch (e) {
+            results.textContent = 'Agency Zoom search failed.';
+        }
+    }
+
+    async function azModalLink(customerId, customerType, customerName) {
+        if (!azCurrentTranscriptId) return;
+        const applyAll = document.getElementById('azApplyAll').checked;
+        const body = new FormData();
+        body.append('customer_id', customerId);
+        body.append('customer_type', customerType || 'customer');
+        body.append('customer_name', customerName || '');
+        body.append('apply_to_number', applyAll ? 'true' : 'false');
+        try {
+            const res = await fetch(`/api/transcripts/${azCurrentTranscriptId}/agencyzoom/link`,
+                { method: 'POST', body });
+            if (!res.ok) {
+                alert(await azFailureMessage(res));
+                return;
+            }
+            // Repaint from what the server stored, so the row can never show a
+            // link that was not saved.
+            const data = await res.json();
+            azUpdateCell(azCurrentTranscriptId, data.customer_id || '', data.customer_name || '');
+            azClose();
+            if (data.also_updated > 0) {
+                // Other rows changed server-side; refresh so the list matches
+                location.reload();
+            }
+        } catch (e) {
+            alert('Could not reach the server to save the Agency Zoom link.');
+        }
+    }
+
+    // A refused save has a reason; showing it beats "try again", which repeats
+    // the same failure.
+    async function azFailureMessage(res) {
+        if (res.status === 401) return 'Your session expired. Log in again, then link the customer.';
+        let detail = '';
+        try { detail = (await res.json()).detail || ''; } catch (err) { /* no body */ }
+        return detail || `The Agency Zoom link was not saved (error ${res.status}).`;
+    }
+
+    // Repaint the row in place so the list never needs a full reload
+    function azUpdateCell(transcriptId, customerId, customerName) {
+        const cell = document.getElementById(`az-cell-${transcriptId}`);
+        if (!cell) return;
+        const label = cell.querySelector('.az-linked, .az-unlinked');
+        const button = cell.querySelector('.az-button');
+        if (!label || !button) return;
+        if (customerId) {
+            label.className = 'az-linked';
+            label.textContent = customerName || '(no name)';
+            button.textContent = 'change';
+        } else {
+            label.className = 'az-unlinked';
+            label.textContent = cell.dataset.clientName || '-';
+            button.textContent = 'find in AZ';
+        }
+    }
+
+    // Auto-refresh so newly processed calls appear without a manual reload.
+    // Skipped while the tab is hidden, a search is typed, or rows are selected,
+    // so it never interrupts work in progress.
+    const AUTO_REFRESH_MS = 60000;
+    setInterval(() => {
+        if (document.hidden) return;
+        if (document.getElementById('searchInput')?.value) return;
+        if (document.querySelectorAll('.row-checkbox:checked').length > 0) return;
+        if (azCurrentTranscriptId) return;
+        location.reload();
+    }, AUTO_REFRESH_MS);
+</script>
+
+{% endblock %}

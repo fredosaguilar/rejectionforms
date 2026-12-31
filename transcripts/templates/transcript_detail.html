@@ -1,0 +1,1436 @@
+{% extends "base.html" %}
+
+{% block title %}Transcript Detail{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="/static/css/transcript_detail.css">
+{% endblock %}
+
+{% block content %}
+
+<header class="review-page-header">
+    <div>
+        <span class="eyebrow">CALL REVIEW WORKSPACE</span>
+        <h1>Review and complete this call</h1>
+        <p>Review this call in one place. Link the client and review the CRM note to approve; approving emails the note to the client. Tasks are optional.</p>
+    </div>
+    <span class="save-state" id="saveState">All changes saved</span>
+</header>
+
+{% if transcript %}
+
+{% if error_message %}
+<div class="error">{{ error_message }}</div>
+{% endif %}
+
+{% if request.query_params.get("emailed") %}
+<div class="notice success">Approved, and the note was emailed to the client.</div>
+{% endif %}
+{% if request.query_params.get("email_failed") %}
+<div class="notice" style="background:#fef3c7; color:#92400e; padding:10px 14px; border-radius:6px; margin:12px 0;">
+    Approved, but the client was not emailed: {{ request.query_params.get("email_failed") }}
+</div>
+{% endif %}
+
+<div class="review-shell surface single-review">
+    <nav class="review-overview" aria-label="Review sections">
+        <a href="#clientSection">1. Client link · Required</a>
+        <a href="#crmSection">2. CRM note · Required</a>
+        <a href="#tasksSection">3. Tasks · Optional</a>
+        <a href="#noteEmailSection">4. Email · Optional</a>
+    </nav>
+    <section class="review-step" id="clientSection">
+        <div class="step-heading">
+            <span class="eyebrow">REQUIRED · CLIENT LINK</span>
+            <h2>Match the client</h2>
+            <p>Confirm the correct AgencyZoom client before anything is saved or sent.</p>
+        </div>
+        <div class="review-grid">
+            <div class="step-card">
+                {# Calls to a carrier or mortgagee are about a client who was not on
+                   the line: the number is theirs, and the client is emailed what
+                   was done for them rather than a recap of "your conversation" #}
+                <fieldset class="call-party" id="callParty">
+                    <legend>Who was this call with?</legend>
+                    <label><input type="radio" name="callParty" value="client"
+                        {% if not transcript.on_behalf_of_client %}checked{% endif %} onchange="callPartyChanged()"> The client</label>
+                    <label><input type="radio" name="callParty" value="behalf"
+                        {% if transcript.on_behalf_of_client %}checked{% endif %} onchange="callPartyChanged()"> A carrier, mortgagee or other company, on the client's behalf</label>
+                    <div class="call-party-details" id="callPartyDetails" {% if not transcript.on_behalf_of_client %}hidden{% endif %}>
+                        <input type="text" id="otherParty" placeholder="Who: e.g. Progressive, Wells Fargo Home Mortgage"
+                               value="{{ transcript.other_party or '' }}"
+                               onkeydown="if (event.key === 'Enter') { event.preventDefault(); saveCallParty(); }">
+                        <label class="remember"><input type="checkbox" id="rememberNumber" checked>
+                            Remember {{ transcript.client_number or transcript.caller_number or "this number" }} as theirs</label>
+                        <button type="button" onclick="saveCallParty()">Save</button>
+                    </div>
+                    <p class="call-party-note" id="callPartyNote">
+                    {% if transcript.on_behalf_of_client %}The client is emailed that we spoke with {{ transcript.other_party or "a third party" }} on their behalf. Search for the client by name below.
+                    {% elif on_behalf_hint %}This sounds like a call with a carrier or lender about a client. If so, choose the second option.
+                    {% endif %}</p>
+                </fieldset>
+                <h3>Find the client record</h3>
+        <div id="azStatus" style="margin-bottom:10px;">Checking…</div>
+                <div class="search-row">
+            <input type="text" id="azQuery" placeholder="Phone, customer name, email, or policy number…"
+                           value="{{ (transcript.client_name or '') if transcript.on_behalf_of_client else (transcript.client_number or '') }}"
+                           onkeydown="if (event.key === 'Enter') { event.preventDefault(); azSearch(); }">
+                    <button type="button" onclick="azSearch()">Search AgencyZoom</button>
+            {% if transcript.agency_zoom_customer_id %}
+                    <button type="button" class="btn-secondary" onclick="azLink('', '', '')">Unlink</button>
+            {% endif %}
+                </div>
+        <div id="azResults" style="margin-top:12px;"></div>
+            </div>
+            <aside class="step-card context-card">
+                <span class="eyebrow">CALL CONTEXT</span>
+                <h3>{{ transcript.client_name or transcript.from_name or "Unknown caller" }}</h3>
+                <dl class="context-list">
+                    <div><dt>Phone</dt><dd>{{ transcript.client_number or transcript.caller_number or "-" }}</dd></div>
+                    <div><dt>Policy</dt><dd>{{ transcript.policy_type or "-" }}</dd></div>
+                    <div><dt>Direction</dt><dd>{{ transcript.direction or "-" }}</dd></div>
+                    {% set assigned_agent = (agents | default([]) | selectattr("id", "equalto", transcript.assigned_to) | first) if transcript.assigned_to else none %}
+                    <div><dt>Producer</dt><dd id="contextProducer">Checking…</dd></div>
+                    <div><dt>Tags</dt><dd id="contextTags" class="tag-list">Checking…</dd></div>
+                    <div><dt><label for="clientLanguageSelect">Email language</label></dt>
+                        <dd><select id="clientLanguageSelect" onchange="setClientLanguage(this)" disabled>
+                            <option value="">From tags / call</option>
+                            <option value="en">English</option>
+                            <option value="es">Spanish (+ English)</option>
+                        </select><small id="clientLanguageNote" class="language-note"></small></dd></div>
+                    <div><dt>Assigned to</dt><dd id="contextAssignedTo">{{ assigned_agent.name if assigned_agent else (transcript.assigned_to or "Unassigned") }}</dd></div>
+                </dl>
+                {# The producer is emailed a summary of the note on approval #}
+                <div id="producerPicker" class="producer-picker" hidden>
+                    <label class="field-label" for="producerSelect">Producer for this client</label>
+                    <select id="producerSelect" onchange="chooseProducer(this)"></select>
+                </div>
+                <div id="producerStatus" class="producer-status"></div>
+                {% if transcript.file_link or transcript.recordingID %}
+                {# metadata, not none: without the duration the browser has nothing to
+                   scrub against, so the bar sits dead until the call has been played
+                   from the top -- which is the opposite of jumping to the part you
+                   want. It fetches the header, not the recording. #}
+                <audio controls preload="metadata" class="audio-player"
+                       src="/api/transcripts/{{ transcript.id }}/audio"></audio>
+                <a class="download-link" href="/api/transcripts/{{ transcript.id }}/audio?download=true" download>Download audio</a>
+                {% endif %}
+            </aside>
+        </div>
+        {# Matching the client is often when it becomes clear whose call this
+           is, so it can be handed to the right agent without leaving the page #}
+        <div class="step-card assign-card">
+            <label class="field-label" for="assignAgentSelect">Assign to</label>
+            <div class="assign-row">
+                <select id="assignAgentSelect" onchange="assignCall(this)">
+                    <option value="">— unassigned —</option>
+                    {% for agent in agents | default([]) %}
+                    <option value="{{ agent.id }}" {% if transcript.assigned_to == agent.id %}selected{% endif %}>{{ agent.name }}</option>
+                    {% endfor %}
+                </select>
+                <small id="assignAgentNote" class="assign-note">The agent is emailed when a call is assigned to them.</small>
+            </div>
+        </div>
+    </section>
+
+    <section class="review-step" id="crmSection">
+        <div class="step-heading">
+            <span class="eyebrow">REQUIRED · CRM NOTE</span>
+            <h2>Review the CRM note</h2>
+            <p>Compare the generated note with the call, correct inaccuracies, and save it to the review.</p>
+        </div>
+        <div class="review-grid">
+            <div class="step-card">
+                <label class="field-label" for="crmNoteInput">CRM note</label>
+                <textarea name="reviewed_crm_note" form="approvalForm" id="crmNoteInput" rows="12">{{ transcript.crm_note }}</textarea>
+                <label class="approval-check"><input type="checkbox" id="crmReviewed" name="crm_reviewed" value="true"
+        form="approvalForm" required {% if transcript.crm_reviewed_at %}checked{% endif %}>
+        I have read and checked the CRM note for accuracy.</label>
+                {% if transcript.crm_reviewed_at %}
+                <small class="reviewed-note">Confirmed by {{ transcript.crm_reviewed_by or "a reviewer" }}
+                    on {{ transcript.crm_reviewed_at | call_time }}.</small>
+                {% endif %}
+                <button type="button" onclick="updateTranscription()">Save Note Changes</button>
+                <label class="field-label" for="reasonForCallInput">Reason for call</label>
+                <textarea id="reasonForCallInput" rows="3">{{ transcript.reason_for_call }}</textarea>
+            </div>
+            <aside class="step-card transcript-reference">
+                <div class="reference-heading">
+                    <h3>Call transcript</h3>
+                    <span class="badge warning">Reference</span>
+                </div>
+                {# The English transcript is the reference, on every call. The note,
+                   the analysis and everything anyone acts on are in English, so a
+                   reference in another language is one the reviewer cannot check the
+                   note against -- which is the entire job of this panel. The spoken
+                   words stay below, as the evidence behind the translation. #}
+                <div class="transcription-box">{{ transcript.transcription or "No transcript is available." }}</div>
+                <details>
+                    <summary>Edit the full transcription</summary>
+                    <textarea id="transcriptionInput" rows="6">{{ transcript.transcription }}</textarea>
+                </details>
+                {% if transcript.transcription_original %}
+                <details>
+                    <summary>
+                        As spoken{% if transcript.original_language %}, in {{ transcript.original_language|title }}{% endif %}
+                    </summary>
+                    <div class="transcription-box">{{ transcript.transcription_original }}</div>
+                </details>
+                {% endif %}
+            </aside>
+        </div>
+    </section>
+
+    <section class="review-step" id="tasksSection">
+        <div class="step-heading">
+            <span class="eyebrow">OPTIONAL · TASKS</span>
+            <h2>Review HawkSoft tasks</h2>
+            <p>Schedule useful automated follow-ups, edit or remove them, and add any manual tasks the call needs.</p>
+        </div>
+        <div class="step-card">
+        <p class="step-help">Nothing is sent to the task workflow until you schedule it. Tasks stay here and are created in Agency Zoom at 10 AM Pacific on their due date, assigned to whoever you pick beside each one.</p>
+        {# Numbered the same way the server numbers them, so a button always
+           acts on the task it sits next to, whatever the text contains. #}
+        {% set follow_up_tasks = (transcript.follow_up_task or "").splitlines()
+                                 | map("trim") | select | list %}
+        <div id="followUpTaskList" class="follow-up-task-list">
+            {% if follow_up_tasks %}
+            {% for task in follow_up_tasks %}
+            <div class="follow-up-task-item" data-index="{{ loop.index0 }}" data-task="{{ task }}">
+                <span class="task-text">{{ task }}</span>
+                <div class="task-actions">
+                    <input type="date" class="task-due" title="Due date for this task">
+                    <select class="task-assignee" title="Agency Zoom user this task is assigned to"
+                            aria-label="Assign to">
+                        <option value="">Call's agent</option>
+                    </select>
+                    <button type="button" class="task-add">Schedule task</button>
+                    <button type="button" class="task-edit">Edit</button>
+                    <button type="button" class="task-delete">Delete</button>
+                </div>
+            </div>
+            {% endfor %}
+            {% else %}
+            <div class="follow-up-empty">No follow-up tasks yet.</div>
+            {% endif %}
+        </div>
+        <div class="follow-up-add">
+            <input id="followUpTaskInput" type="text" placeholder="Add follow-up task">
+            <button type="button" onclick="addFollowUpTask()">Add Task</button>
+        </div>
+        <div class="default-date-row">
+            <label class="field-label" style="margin:0;">Default task due date</label>
+            <input type="date" id="dueDateInput" value="{{ transcript.agency_zoom_due_date or '' }}"
+                   onchange="saveDueDate()">
+            <small style="opacity:0.75;">
+                Used for any task scheduled without a date of its own. Defaults to tomorrow.
+            </small>
+        </div>
+        </div>
+    </section>
+
+    <section class="review-step" id="noteEmailSection">
+        <div class="step-heading">
+            <span class="eyebrow">SENT ON APPROVAL · EMAIL</span>
+            <h2>Review the file-note email</h2>
+            <p>This goes to the client when you approve, so read it here. Editing it changes only the email, not the CRM note kept on the file.</p>
+        </div>
+        <div class="step-card">
+        <p class="recap-help">This email sends from <strong id="noteEmailFrom"></strong> as soon as you approve the call.
+           The address comes from the linked Agency Zoom record — when there is none, type one in
+           <em>Send to</em> and it sends to that.</p>
+
+        <div id="noteEmailStatus" class="recap-status">Loading…</div>
+
+        <div id="noteEmailEditor" class="recap-editor" hidden>
+            <div class="recap-row">
+                <label class="field-label" style="margin:0;">Send to</label>
+                <input type="email" id="noteEmailTo" placeholder="client@example.com"
+                       oninput="noteEmailRefreshSendButton()">
+            </div>
+
+            <label class="field-label">Subject</label>
+            <input type="text" id="noteEmailSubject">
+
+            <textarea id="noteEmailBody" rows="12"
+                      placeholder="There is no CRM note on this call yet."></textarea>
+
+            <div class="recap-actions">
+                <button type="button" onclick="noteEmailSave()">Save Draft</button>
+            </div>
+            <div id="noteEmailWarning" class="recap-warning" hidden></div>
+            <div id="noteEmailBlocked" class="recap-blocked" hidden></div>
+        </div>
+
+        <div id="noteEmailHistory" class="recap-history"></div>
+        </div>
+    </section>
+
+    <section class="review-step" id="approvalSection">
+        <div class="step-heading">
+            <span class="eyebrow">COMPLETE REVIEW</span>
+            <h2>Approve this call</h2>
+            <p>Approval saves the reviewed CRM note to AgencyZoom and emails it to the client. Tasks stay optional.</p>
+        </div>
+        <div class="step-card final-approval-card">
+            <p id="reviewRequirements" role="status">Link the client and review the CRM note before approving.</p>
+            <form id="approvalForm" method="post" action="/user/transcripts/{{ transcript.id }}/update" onsubmit="return validateApprovalForm(event);">
+                <input type="hidden" name="status" id="statusSelect" value="approved">
+                <!-- The email is not a choice: approving is reading the note and
+                     putting your name to it, which is the review the client's
+                     copy was always waiting on. -->
+                <input type="hidden" name="send_email" value="true">
+                <!-- The address as it stands in the panel above, carried with the
+                     approval so the email goes where the agent typed rather than
+                     to whatever was last saved against the draft. -->
+                <input type="hidden" name="client_email" id="approvalClientEmail" value="">
+                <button type="submit" id="approveButton">Approve &amp; send email</button>
+            </form>
+        </div>
+    </section>
+
+
+</div>
+
+<details class="record-details surface">
+    <summary>Call details and maintenance</summary>
+    <div class="record-details-body">
+        <div class="meta-grid">
+            <p><b>ID:</b> {{ transcript.id }}</p><p><b>Owner ID:</b> {{ transcript.owner_id }}</p>
+            <p><b>Caller:</b> {{ transcript.from_name or "-" }}</p><p><b>Number:</b> {{ transcript.caller_number or "-" }}</p>
+            <p><b>Started:</b> {{ transcript.start_time or "-" }}</p><p><b>Queue:</b> {{ transcript.queue_name or "-" }}</p>
+            <p><b>Status:</b> <span class="status {{ transcript.status.value }}">{{ transcript.status.value|capitalize }}</span></p>
+        </div>
+        <div class="maintenance-actions">
+            <form method="post" action="/admin/transcripts/{{ transcript.id }}/reprocess" onsubmit="return confirm('Delete this transcript and transcribe the call again?');">
+                <button type="submit" class="btn-secondary">Reprocess this call</button>
+            </form>
+            <form method="post" action="/admin/transcripts/{{ transcript.id }}/delete" onsubmit="return confirm('Delete this transcript?');">
+                <button type="submit" class="danger-button">Delete transcript</button>
+            </form>
+        </div>
+    </div>
+</details>
+
+{% else %}
+
+<div class="error">Transcript not found</div>
+
+{% endif %}
+
+<div id="toast" class="toast"></div>
+
+<script>
+    const AZ_TRANSCRIPT_ID = "{{ transcript.id }}";
+    let clientMatchReady = false;
+    // Every approved note goes to the client's producer, so one has to be
+    // assigned -- with an email -- before approving. null until it is known.
+    let producerProblem = "Checking the producer…";
+    function refreshReviewRequirements() {
+        const reviewed = document.getElementById("crmReviewed").checked;
+        document.getElementById("reviewRequirements").textContent =
+            !clientMatchReady ? "Required: link the client to AgencyZoom." :
+            producerProblem ? `Required: ${producerProblem}` :
+            !reviewed ? "Required: read and confirm the CRM note." : "All requirements complete. Ready to approve.";
+    }
+    // The confirmation is a statement somebody made about this note, so it is
+    // kept on the call rather than on the page: reloading, linking a client or
+    // coming back tomorrow does not ask for it again.
+    async function rememberCrmReviewed(reviewed) {
+        try {
+            await fetch(`/api/transcripts/${AZ_TRANSCRIPT_ID}/crm-reviewed`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ reviewed: reviewed }),
+            });
+        } catch (error) {
+            // The tick still counts for this approval; it just will not be
+            // remembered if the page is reloaded
+            showToast("Could not save the confirmation. It still applies to this approval.");
+        }
+    }
+
+    // Editing the note is the one thing that withdraws it: the confirmation was
+    // about the words that were there when it was given.
+    document.getElementById("crmNoteInput").addEventListener("input", () => {
+        const box = document.getElementById("crmReviewed");
+        if (box.checked) {
+            box.checked = false;
+            rememberCrmReviewed(false);
+        }
+        refreshReviewRequirements();
+    });
+    document.getElementById("crmReviewed").addEventListener("change", event => {
+        rememberCrmReviewed(event.target.checked);
+        refreshReviewRequirements();
+    });
+
+    async function azLoadStatus() {
+        const box = document.getElementById("azStatus");
+        try {
+            const res = await fetch(`/api/transcripts/${AZ_TRANSCRIPT_ID}/agencyzoom/status`);
+            const data = await res.json();
+            if (data.match && data.match.id) {
+                const m = data.match;
+                const how = m.source === "linked" ? "manually linked" : "matched automatically";
+                box.className = "match-status ready";
+                box.innerHTML = `<b>✓ ${m.name || "Matched client"}</b><span>${m.type} #${m.id} · ${how}</span>`;
+                clientMatchReady = m.source === "linked";
+            } else {
+                box.className = "match-status warning";
+                box.innerHTML = `<b>No client matched</b><span>Search below and link the correct customer or lead.</span>`;
+                clientMatchReady = false;
+            }
+            refreshReviewRequirements();
+            return clientMatchReady;
+        } catch (e) {
+            box.className = "match-status warning";
+            box.textContent = "Could not check Agency Zoom.";
+            clientMatchReady = false;
+            refreshReviewRequirements();
+            return false;
+        }
+    }
+
+    function callPartyChanged() {
+        const behalf = document.querySelector('input[name="callParty"]:checked').value === "behalf";
+        document.getElementById("callPartyDetails").hidden = !behalf;
+        if (behalf) document.getElementById("otherParty").focus();
+        else saveCallParty();
+    }
+
+    async function saveCallParty() {
+        const behalf = document.querySelector('input[name="callParty"]:checked').value === "behalf";
+        const party = document.getElementById("otherParty").value.trim();
+        if (behalf && !party) {
+            showToast("Say who the call was with first.");
+            document.getElementById("otherParty").focus();
+            return;
+        }
+        const body = new FormData();
+        body.append("on_behalf", behalf ? "true" : "false");
+        body.append("other_party", party);
+        body.append("remember_number", document.getElementById("rememberNumber").checked ? "true" : "false");
+        try {
+            const res = await fetch(`/api/transcripts/${AZ_TRANSCRIPT_ID}/call-party`, { method: "POST", body });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.detail || "Could not save who the call was with.");
+            document.getElementById("callPartyNote").textContent = data.on_behalf
+                ? `The client is emailed that we spoke with ${data.other_party} on their behalf.` +
+                  (data.remembered ? ` Later calls with this number are marked the same way.` : "") +
+                  " Search for the client by name below."
+                : "";
+            showToast(data.on_behalf ? `Marked as a call with ${data.other_party}` : "Marked as a call with the client");
+            if (data.on_behalf && !clientMatchReady) {
+                const query = document.getElementById("azQuery");
+                if (/^[\d\s()+.-]*$/.test(query.value)) query.value = "";
+                query.focus();
+            }
+            azLoadStatus();
+            noteEmailLoad();
+        } catch (e) {
+            showToast(e.message);
+        }
+    }
+
+    // One row per policy, the customer beside it. Clicking the customer links
+    // just the customer; clicking a policy links the customer with that policy,
+    // whose producer then gets the note.
+    function azCustomerCell(r, showDetails) {
+        const cell = document.createElement("button");
+        cell.type = "button";
+        cell.className = "az-pick az-customer";
+        cell.title = `Link ${r.name || "this " + r.type} (no particular policy)`;
+        const line = document.createElement("span");
+        line.className = "az-title";
+        const name = document.createElement("b");
+        name.textContent = r.name || "(no name)";
+        line.appendChild(name);
+        if (r.exact_phone) {
+            const badge = document.createElement("span");
+            badge.className = "az-badge";
+            badge.textContent = "phone matches";
+            line.appendChild(badge);
+        }
+        cell.appendChild(line);
+        if (showDetails) {
+            const sub = document.createElement("small");
+            sub.textContent = [r.contact, `${r.type} #${r.id}`, r.phone, r.email].filter(Boolean).join(" · ");
+            cell.appendChild(sub);
+        }
+        cell.addEventListener("click", () => azLink(r.id, r.type, r.name || "", ""));
+        return cell;
+    }
+
+    function azPolicyCell(r, p) {
+        const cell = document.createElement("button");
+        cell.type = "button";
+        cell.className = "az-pick az-policy" + (p.active ? "" : " inactive");
+        cell.title = `Link ${r.name || "this customer"} with this policy; ${p.producer || "its producer"} gets the note`;
+        const line = document.createElement("span");
+        line.className = "az-title";
+        const title = document.createElement("b");
+        title.textContent = p.type || "Policy";
+        line.appendChild(title);
+        if (p.status) {
+            const badge = document.createElement("span");
+            badge.className = "policy-status";
+            badge.textContent = p.status;
+            line.appendChild(badge);
+        }
+        cell.appendChild(line);
+        const sub = document.createElement("small");
+        sub.textContent = [p.carrier, p.number || "no policy number",
+            p.effective && p.expires ? `${p.effective} – ${p.expires}` : null].filter(Boolean).join(" · ");
+        cell.appendChild(sub);
+        const producer = document.createElement("small");
+        producer.className = "policy-producer";
+        producer.textContent = "Producer: " + (p.producer || "none set");
+        cell.appendChild(producer);
+        cell.addEventListener("click", () => azLink(r.id, "customer", r.name || "", p.key || ""));
+        return cell;
+    }
+
+    function azEmptyPolicyCell(r) {
+        const cell = document.createElement("div");
+        cell.className = "az-policy az-none";
+        cell.textContent = r.type === "lead" ? "Lead — no policies yet"
+            : Array.isArray(r.policies) ? "No policies on file" : "Policies not loaded";
+        return cell;
+    }
+
+    function azResultRows(r) {
+        const rows = [];
+        const policies = Array.isArray(r.policies) ? r.policies : [];
+        if (!policies.length) {
+            const row = document.createElement("div");
+            row.className = "az-row";
+            row.append(azCustomerCell(r, true), azEmptyPolicyCell(r));
+            rows.push(row);
+            return rows;
+        }
+        policies.forEach((p, i) => {
+            const row = document.createElement("div");
+            row.className = "az-row" + (i ? " az-continued" : "");
+            row.append(azCustomerCell(r, i === 0), azPolicyCell(r, p));
+            rows.push(row);
+        });
+        return rows;
+    }
+
+    async function azSearch() {
+        const q = document.getElementById("azQuery").value.trim();
+        const results = document.getElementById("azResults");
+        results.textContent = "Searching…";
+        try {
+            const res = await fetch(`/api/transcripts/${AZ_TRANSCRIPT_ID}/agencyzoom/search?q=${encodeURIComponent(q)}`);
+            if (!res.ok) {
+                let detail = "";
+                try { detail = (await res.json()).detail || ""; } catch (err) { /* no body */ }
+                results.textContent = detail || "Agency Zoom search failed.";
+                return;
+            }
+            const data = await res.json();
+            results.textContent = "";
+            if (!data.results || data.results.length === 0) {
+                results.innerHTML =
+                    "<i>Nothing found by phone, client name, caller name, or policy number. Try a different spelling, " +
+                    "a business name, or an email address.</i>";
+                return;
+            }
+
+            const summary = document.createElement("div");
+            summary.style.cssText = "font-size:0.82rem; opacity:0.8; margin-bottom:6px;";
+            summary.textContent =
+                `${data.results.length} match${data.results.length === 1 ? "" : "es"}` +
+                (data.query_label ? ` on ${data.query_label}: "${data.query}"` : "") +
+                (data.results.length >= 200 ? " - showing the first 200, refine to narrow" : "");
+            results.appendChild(summary);
+
+            const head = document.createElement("div");
+            head.className = "az-row az-head";
+            head.innerHTML = "<span>Customer</span><span>Policy</span>";
+            results.appendChild(head);
+            data.results.forEach(r => azResultRows(r).forEach(row => results.appendChild(row)));
+            const hint = document.createElement("p");
+            hint.className = "az-hint";
+            hint.textContent = "Click a policy to link the customer with that policy (its producer gets the note), or the customer to link the customer alone.";
+            results.appendChild(hint);
+        } catch (e) {
+            results.textContent = "Agency Zoom search failed.";
+        }
+    }
+
+    async function azLink(customerId, customerType, customerName, policyNumber) {
+        const body = new FormData();
+        body.append("customer_id", customerId);
+        body.append("customer_type", customerType || "customer");
+        body.append("customer_name", customerName || "");
+        body.append("policy_number", policyNumber || "");
+        // This call only. Linking from the review page is a judgement about the
+        // call in front of the agent, not about every call that number ever made.
+        body.append("apply_to_number", "false");
+        try {
+            const res = await fetch(`/api/transcripts/${AZ_TRANSCRIPT_ID}/agencyzoom/link`, { method: "POST", body });
+            if (!res.ok) {
+                showToast(await azFailureMessage(res));
+                return;
+            }
+            // The confirmation deliberately survives this. Linking rewrites the
+            // note only to stamp the client's name on it -- the agency's own
+            // edit, not the reviewer's -- and clearing the tick here meant
+            // anyone who linked after reading had to read it again.
+            // Report what the server stored, not what was sent, so the message
+            // is only ever shown for a link that really was saved.
+            const data = await res.json();
+            const extra = data.also_updated ? ` (and ${data.also_updated} other call${data.also_updated === 1 ? "" : "s"})` : "";
+            showToast((data.linked ? `Linked to ${data.customer_name || "Agency Zoom"}` : "Agency Zoom link cleared") +
+                (data.linked && data.policy_number ? ` (policy ${data.policy_number})` : "") + extra);
+            document.getElementById("azResults").innerHTML = "";
+            await azLoadStatus();
+            loadProducer();
+            loadClientTags();
+
+            // The note now names the linked customer, so show that rather than
+            // leaving the previous name on screen until someone reloads.
+            const noteField = document.getElementById("crmNoteInput");
+            if (noteField && typeof data.crm_note === "string") noteField.value = data.crm_note;
+            noteEmailLoad();
+
+            // The note is headed with whoever the call is linked to, so the box
+            // and the email built from it both follow the link straight away.
+            if (data.crm_note !== undefined && data.crm_note !== null) {
+                const noteField = document.getElementById("crmNoteInput");
+                if (noteField && document.activeElement !== noteField) noteField.value = data.crm_note;
+            }
+            noteEmailLoad();
+        } catch (e) {
+            showToast("Could not reach the server to save the Agency Zoom link.");
+        }
+    }
+
+    // A refused save has a reason; showing it beats "try again", which repeats
+    // the same failure.
+    async function azFailureMessage(res) {
+        if (res.status === 401) return "Your session expired. Log in again, then link the customer.";
+        let detail = "";
+        try { detail = (await res.json()).detail || ""; } catch (err) { /* no body */ }
+        return detail || `The Agency Zoom link was not saved (error ${res.status}).`;
+    }
+
+    azLoadStatus();
+
+    async function updateTranscription() {
+        const text = document.getElementById("transcriptionInput").value;
+        const reasonForCall = document.getElementById("reasonForCallInput").value;
+        const crmNote = document.getElementById("crmNoteInput").value;
+        const id = "{{ transcript.id }}";
+
+        try {
+            const response = await fetch(`/api/transcripts/${id}/transcription`, {
+                method: "PUT",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({
+                    transcription: text,
+                    reason_for_call: reasonForCall,
+                    crm_note: crmNote
+                })
+            });
+
+            if (!response.ok) {
+                throw new Error("Failed to update");
+            }
+
+            const data = await response.json();
+
+            showToast("Transcript updated successfully");
+            const state = document.getElementById("saveState");
+            if (state) state.textContent = "All changes saved";
+            // The email is made from the note, so a saved note reloads it
+            // rather than leaving wording on screen that has been superseded.
+            noteEmailLoad();
+            return true;
+
+        } catch (error) {
+            showToast("Error updating transcription");
+            return false;
+        }
+    }
+
+    async function saveDueDate() {
+        const body = new FormData();
+        body.append("due_date", document.getElementById("dueDateInput").value);
+        try {
+            const res = await fetch(`/api/transcripts/${AZ_TRANSCRIPT_ID}/due-date`, { method: "POST", body });
+            if (!res.ok) throw new Error();
+            showToast("Due date saved");
+        } catch (e) {
+            showToast("Could not save the due date");
+        }
+    }
+
+    async function addFollowUpTask() {
+        const input = document.getElementById("followUpTaskInput");
+        const task = input.value.trim();
+        if (!task) {
+            showToast("Please enter a follow-up task");
+            return;
+        }
+
+        const id = "{{ transcript.id }}";
+        try {
+            const response = await fetch(`/api/transcripts/${id}/follow-up`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({
+                    action: "add",
+                    task
+                })
+            });
+
+            if (!response.ok) {
+                throw new Error("Failed to add task");
+            }
+
+            input.value = "";
+            window.location.reload();
+        } catch (error) {
+            showToast("Error adding follow-up task");
+        }
+    }
+
+    // The buttons carry no task text. An automatically written task is full of
+    // apostrophes, and passing one through an inline handler broke the handler,
+    // so Edit and Delete did nothing at all on exactly those tasks.
+    document.getElementById("followUpTaskList").addEventListener("click", (event) => {
+        const button = event.target.closest("button");
+        const item = button && button.closest(".follow-up-task-item");
+        if (!item) return;
+
+        const index = Number(item.dataset.index);
+        const task = item.querySelector(".task-text").textContent.trim();
+        if (button.classList.contains("task-edit")) {
+            editFollowUpTask(index, task);
+        } else if (button.classList.contains("task-delete")) {
+            deleteFollowUpTask(index, task);
+        } else if (button.classList.contains("task-add")) {
+            addTaskToAgencyZoom(item, task, button);
+        }
+    });
+
+    // A date set before the task is scheduled is remembered, so it is still
+    // there if the page is reloaded before anyone schedules it.
+    document.getElementById("followUpTaskList").addEventListener("change", (event) => {
+        const picker = event.target.closest(".task-assignee");
+        if (picker) {
+            saveTaskAssignee(picker.closest(".follow-up-task-item"), picker);
+            return;
+        }
+        const field = event.target.closest(".task-due");
+        const item = field && field.closest(".follow-up-task-item");
+        if (!item) return;
+        const body = new FormData();
+        body.append("task", item.querySelector(".task-text").textContent.trim());
+        body.append("due_date", field.value);
+        fetch(`/api/transcripts/{{ transcript.id }}/follow-up/due-date`, { method: "POST", body })
+            .then(async response => {
+                if (!response.ok) throw new Error();
+                const data = await response.json();
+                if (data.due_date) field.value = data.due_date;
+                const badge = item.querySelector(".task-scheduled");
+                if (badge) badge.textContent = data.due_date ? `Scheduled for ${data.due_date}` : "Scheduled";
+            })
+            .catch(() => showToast("Could not save the due date for that task."));
+    });
+
+    // Who each task goes to. Remembered as soon as it is picked, and still
+    // changeable after scheduling, until the task is actually sent.
+    let taskAssigneeDefault = "";
+
+    function assigneeLabel(picker) {
+        const option = picker && picker.selectedOptions[0];
+        return option ? option.textContent : "";
+    }
+
+    async function loadTaskAssignees() {
+        const pickers = [...document.querySelectorAll(".task-assignee")];
+        if (!pickers.length) return;
+        try {
+            const response = await fetch(`/api/transcripts/{{ transcript.id }}/follow-up/assignees`);
+            if (!response.ok) throw new Error();
+            const data = await response.json();
+            taskAssigneeDefault = data.default_id || "";
+            const first = data.default_name ? `Call's agent (${data.default_name})` : "Call's agent";
+            pickers.forEach(picker => {
+                const chosen = picker.dataset.chosen || picker.value;
+                picker.innerHTML = "";
+                picker.add(new Option(first, ""));
+                (data.employees || []).forEach(employee => {
+                    if (String(employee.id) === String(taskAssigneeDefault)) return;
+                    picker.add(new Option(employee.name, employee.id));
+                });
+                picker.value = chosen && chosen !== String(taskAssigneeDefault) ? chosen : "";
+            });
+            if (data.error && !(data.employees || []).length) {
+                showToast("Could not load Agency Zoom users; tasks go to the call's agent.");
+            }
+        } catch (error) { /* the picker still offers the call's agent */ }
+    }
+
+    function saveTaskAssignee(item, picker) {
+        const body = new FormData();
+        body.append("task", item.querySelector(".task-text").textContent.trim());
+        body.append("assignee_id", picker.value);
+        fetch(`/api/transcripts/{{ transcript.id }}/follow-up/assignee`, { method: "POST", body })
+            .then(async response => {
+                const data = await response.json().catch(() => null);
+                if (!response.ok) throw new Error((data && data.detail) || "");
+                picker.dataset.chosen = data.assignee_id || "";
+                showToast(`Task will be assigned to ${assigneeLabel(picker)}`);
+            })
+            .catch(error => showToast(error.message || "Could not save who that task is assigned to."));
+    }
+
+    async function addTaskToAgencyZoom(item, task, button) {
+        const due = item.querySelector(".task-due");
+        const assignee = item.querySelector(".task-assignee");
+        const body = new FormData();
+        body.append("task", task);
+        body.append("due_date", due ? due.value : "");
+        body.append("assignee_id", assignee ? assignee.value : "");
+
+        button.disabled = true;
+        button.textContent = "Scheduling…";
+        try {
+            const response = await fetch(`/api/transcripts/{{ transcript.id }}/follow-up/add`,
+                                         { method: "POST", body });
+            const data = await response.json().catch(() => null);
+            if (!response.ok) {
+                showToast((data && data.detail) || "The task could not be scheduled.");
+                button.disabled = false;
+                button.textContent = "Schedule for Agency Zoom";
+                return;
+            }
+            if (data.status === "scheduled") {
+                markTaskScheduled(item, data.due_date);
+                showToast(`Task scheduled for ${data.due_date} and assigned to ${assigneeLabel(assignee)}. ` +
+                          `It will reach Agency Zoom at 10 AM that day.`);
+            } else {
+                markTaskAdded(item, data.task_id);
+                showToast(`Task added to Agency Zoom (#${data.task_id})`);
+            }
+        } catch (error) {
+            showToast("Could not reach the server to schedule that task.");
+            button.disabled = false;
+            button.textContent = "Schedule for Agency Zoom";
+        }
+    }
+
+    function markTaskScheduled(item, dueDate) {
+        const actions = item.querySelector(".task-actions");
+        const add = actions.querySelector(".task-add");
+        if (add) add.remove();
+        let badge = actions.querySelector(".task-scheduled");
+        if (!badge) {
+            badge = document.createElement("span");
+            badge.className = "task-scheduled";
+            actions.prepend(badge);
+        }
+        badge.textContent = dueDate ? `Scheduled for ${dueDate}` : "Scheduled";
+    }
+
+    function markTaskAdded(item, taskId) {
+        const actions = item.querySelector(".task-actions");
+        const add = actions.querySelector(".task-add");
+        if (add) add.remove();
+        const due = actions.querySelector(".task-due");
+        if (due) due.disabled = true;
+        const assignee = actions.querySelector(".task-assignee");
+        if (assignee) assignee.disabled = true;
+        if (!actions.querySelector(".task-added")) {
+            const badge = document.createElement("span");
+            badge.className = "task-added";
+            badge.textContent = taskId ? `Added #${taskId}` : "Added";
+            actions.prepend(badge);
+        }
+    }
+
+    // Which tasks are already in Agency Zoom, and the dates set against them
+    async function loadFollowUpState() {
+        try {
+            const response = await fetch(`/api/transcripts/{{ transcript.id }}/follow-up/state`);
+            if (!response.ok) return;
+            const data = await response.json();
+            const items = [...document.querySelectorAll(".follow-up-task-item")];
+            (data.tasks || []).forEach(entry => {
+                const item = items.find(
+                    el => el.querySelector(".task-text").textContent.trim() === entry.task);
+                if (!item) return;
+                const due = item.querySelector(".task-due");
+                if (due && entry.due_date) due.value = entry.due_date;
+                const assignee = item.querySelector(".task-assignee");
+                if (assignee && entry.assignee_id) {
+                    assignee.dataset.chosen = entry.assignee_id;
+                    // The full list may not have arrived yet; show the name meanwhile
+                    if (![...assignee.options].some(o => o.value === String(entry.assignee_id))) {
+                        assignee.add(new Option(entry.assignee_name || `User ${entry.assignee_id}`, entry.assignee_id));
+                    }
+                    assignee.value = entry.assignee_id;
+                }
+                if (entry.task_id) markTaskAdded(item, entry.task_id);
+                else if (entry.status === "scheduled") markTaskScheduled(item, entry.due_date);
+            });
+        } catch (error) { /* the buttons still work without this */ }
+    }
+
+    loadFollowUpState().then(loadTaskAssignees);
+
+    async function sendFollowUpChange(body, failureMessage) {
+        const id = "{{ transcript.id }}";
+        try {
+            const response = await fetch(`/api/transcripts/${id}/follow-up`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify(body)
+            });
+
+            if (!response.ok) {
+                let detail = "";
+                try { detail = (await response.json()).detail || ""; } catch (err) { /* no body */ }
+                showToast(detail || failureMessage);
+                return;
+            }
+
+            window.location.reload();
+        } catch (error) {
+            showToast(failureMessage);
+        }
+    }
+
+    async function deleteFollowUpTask(index, task) {
+        if (!confirm(`Delete this follow-up task?\n\n${task}`)) return;
+        await sendFollowUpChange({ action: "delete", index, task }, "Error deleting follow-up task");
+    }
+
+    async function editFollowUpTask(index, task) {
+        const newTask = prompt("Edit follow-up task:", task);
+        if (newTask === null) {
+            return;
+        }
+        const trimmed = newTask.trim();
+        if (!trimmed) {
+            showToast("Follow-up task cannot be empty");
+            return;
+        }
+
+        await sendFollowUpChange(
+            { action: "edit", index, task, new_task: trimmed }, "Error editing follow-up task");
+    }
+
+    let approvalSubmitting = false;
+    function validateApprovalForm(event) {
+        event.preventDefault();
+        if (approvalSubmitting) return false;
+        if (!clientMatchReady) {
+            showToast("Link the client to AgencyZoom before approving.");
+            document.getElementById("clientSection").scrollIntoView({behavior: "smooth"});
+            return false;
+        }
+        if (producerProblem) {
+            showToast(producerProblem);
+            document.getElementById("clientSection").scrollIntoView({behavior: "smooth"});
+            return false;
+        }
+        if (!document.getElementById("crmReviewed").checked || !document.getElementById("crmNoteInput").value.trim()) {
+            showToast("Read and confirm the CRM note before approving.");
+            document.getElementById("crmNoteInput").focus();
+            return false;
+        }
+        // Approving emails the client; there is no longer a way to approve
+        // without doing so, which is why the address is checked here and not
+        // left to fail quietly on the server afterwards.
+        const to = document.getElementById("noteEmailTo").value.trim();
+        document.getElementById("approvalClientEmail").value = to;
+        const error = noteEmailDraftValidationError();
+        if (error) {
+            showToast(error + " Approving sends the email, so this has to be right first.");
+            document.getElementById("noteEmailTo").focus();
+            return false;
+        }
+        // Naming the address before it goes, because an email to a client
+        // cannot be recalled and the wrong one is worse than a slow one
+        if (!confirm(`Approve this call and email the note to ${to}?`)) return false;
+
+        const form = event.currentTarget;
+        approvalSubmitting = true;
+        document.getElementById("approveButton").disabled = true;
+        (async () => {
+            if (!await noteEmailSave()) {
+                approvalSubmitting = false;
+                document.getElementById("approveButton").disabled = false;
+                return;
+            }
+            form.submit();
+        })();
+        return false;
+    }
+
+    // ---- Client recap text -------------------------------------------------
+
+    // ---- Emailing the file note -------------------------------------------
+
+    let noteEmailState = null;
+
+    function noteEmailRender(state) {
+        noteEmailState = state;
+        const status = document.getElementById("noteEmailStatus");
+        const editor = document.getElementById("noteEmailEditor");
+        const blocked = document.getElementById("noteEmailBlocked");
+
+        document.getElementById("noteEmailFrom").textContent = state.from_email || "";
+        // Which language it goes in, said before the agent reads the box rather
+        // than left for them to work out from the words in it
+        const language = state.language && state.language !== "en"
+            ? ` Going out in ${state.language_name} and English, `
+              + (state.language_source === "chosen"
+                 ? "because that is the language set for this client."
+                 : state.language_source === "tag"
+                 ? "because this client is tagged that way in Agency Zoom."
+                 : "because that is the language the call was taken in.")
+            : (state.language_source === "chosen"
+               ? " Going out in English only, the language set for this client."
+               : state.language_source === "tag"
+               ? " Going out in English only, because this client is tagged English in Agency Zoom."
+               : "");
+        status.textContent = state.configured
+            ? (state.has_note
+                ? `Sending from ${state.from_email}.`
+                  + (state.edited ? " Edited — the note itself has changed on the file since, if it changed."
+                                  : " This is the CRM note as it stands on the file.")
+                  + language
+                : "There is no CRM note on this call yet.")
+            : "Email is not configured on the server.";
+        status.classList.toggle("warn", !state.configured || !state.has_note);
+        editor.hidden = false;
+
+        const bodyField = document.getElementById("noteEmailBody");
+        if (document.activeElement !== bodyField) bodyField.value = state.body || "";
+
+        const subjectField = document.getElementById("noteEmailSubject");
+        if (document.activeElement !== subjectField) subjectField.value = state.subject || "";
+
+        const toField = document.getElementById("noteEmailTo");
+        if (document.activeElement !== toField) toField.value = state.to_email || "";
+        const summaryEmail = document.getElementById("summaryEmail");
+        if (summaryEmail) summaryEmail.textContent = state.to_email || "No recipient";
+
+        const warning = document.getElementById("noteEmailWarning");
+        warning.textContent = state.warning || "";
+        warning.hidden = !state.warning;
+
+        noteEmailRefreshSendButton();
+        const reason = state.blocked_reason || "";
+        // Not a refusal any more: this is simply the step that has not happened
+        // yet, and approving below is what sends it
+        blocked.textContent = reason.startsWith("Approve the transcript first")
+            ? "This sends when you approve the call below." : reason;
+        blocked.hidden = !reason;
+
+        noteEmailRenderHistory(state.history || []);
+    }
+
+    // Step 4 saves a draft before step 5 approves the transcript. Do not use
+    // can_send here: an unapproved transcript is intentionally not sendable
+    // yet, but its valid email draft must still be allowed to advance.
+    function noteEmailDraftValidationError() {
+        if (!noteEmailState) return "Wait for the email draft to finish loading.";
+        const typed = document.getElementById("noteEmailTo").value.trim();
+        const hasAddress = /^[^@\s]+@[^@\s.]+(\.[^@\s.]+)+$/.test(typed);
+        const body = document.getElementById("noteEmailBody").value.trim();
+        if (!hasAddress) return "Enter one valid recipient email address.";
+        if (!body) return "Add an email message before continuing.";
+        return "";
+    }
+
+    function noteEmailLooksSendable() {
+        // can_send is the server's answer from before the agent typed anything,
+        // so the one blocker they can clear where they stand -- a client with no
+        // address on file -- is reconsidered against the box. Every other reason
+        // it gave still stands.
+        return !noteEmailDraftValidationError()
+            && Boolean(noteEmailState
+                       && (noteEmailState.can_send || noteEmailState.needs_address));
+    }
+
+    function noteEmailRefreshSendButton() {
+        const button = document.getElementById("noteEmailSendButton");
+        if (button) button.disabled = !noteEmailLooksSendable();
+    }
+
+    function noteEmailRenderHistory(history) {
+        const box = document.getElementById("noteEmailHistory");
+        box.textContent = "";
+        if (!history.length) return;
+
+        const heading = document.createElement("h4");
+        heading.textContent = "Sent";
+        box.appendChild(heading);
+
+        history.forEach(item => {
+            const entry = document.createElement("div");
+            entry.className = `recap-sent ${item.status}`;
+
+            const when = document.createElement("div");
+            when.className = "recap-sent-meta";
+            const stamp = item.sent_at || item.created_at || "";
+            const label = item.status === "sent" ? "Sent" : "Failed";
+            when.textContent = `${label} ${stamp ? new Date(stamp + "Z").toLocaleString() : ""}`
+                + (item.to_email ? ` to ${item.to_email}` : "")
+                + (item.from_email ? ` from ${item.from_email}` : "")
+                + (item.sent_by ? ` by ${item.sent_by}` : "");
+            entry.appendChild(when);
+
+            const subject = document.createElement("div");
+            subject.className = "recap-sent-meta";
+            subject.textContent = item.subject || "";
+            entry.appendChild(subject);
+
+            const body = document.createElement("div");
+            body.className = "recap-sent-body";
+            body.textContent = item.body;
+            entry.appendChild(body);
+
+            if (item.error) {
+                const error = document.createElement("div");
+                error.className = "recap-sent-error";
+                error.textContent = item.error;
+                entry.appendChild(error);
+            }
+            box.appendChild(entry);
+        });
+    }
+
+    async function noteEmailRequest(path, options, failureMessage) {
+        try {
+            const response = await fetch(`/api/transcripts/${AZ_TRANSCRIPT_ID}/note-email${path}`, options);
+            let data = null;
+            try { data = await response.json(); } catch (err) { /* no body */ }
+
+            if (!response.ok) {
+                if (response.status === 401) {
+                    showToast("Your session expired. Log in again, then send the email.");
+                } else {
+                    showToast((data && data.detail) || (data && data.message) || failureMessage);
+                }
+                // A refused send still returns the recorded attempt, so redraw
+                if (data && data.history) noteEmailRender(data);
+                return null;
+            }
+            if (data) noteEmailRender(data);
+            return data;
+        } catch (error) {
+            showToast(failureMessage);
+            return null;
+        }
+    }
+
+    async function noteEmailLoad() {
+        await noteEmailRequest("", {}, "Could not load the note email.");
+    }
+
+    function noteEmailPayload() {
+        return JSON.stringify({
+            body: document.getElementById("noteEmailBody").value.trim(),
+            subject: document.getElementById("noteEmailSubject").value.trim(),
+            to_email: document.getElementById("noteEmailTo").value.trim(),
+        });
+    }
+
+    async function noteEmailSave() {
+        const data = await noteEmailRequest("", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: noteEmailPayload(),
+        }, "Could not save the email.");
+        if (data) {
+            showToast("Draft saved");
+            const state = document.getElementById("saveState");
+            if (state) state.textContent = "All changes saved";
+            return true;
+        }
+        return false;
+    }
+
+    async function noteEmailSend() {
+        const body = document.getElementById("noteEmailBody").value.trim();
+        if (!body) {
+            showToast("There is nothing to send.");
+            return;
+        }
+        const to = document.getElementById("noteEmailTo").value.trim();
+        if (!to) {
+            showToast("Add an email address before sending.");
+            return;
+        }
+        if (!confirm(`Email these notes to ${to}?\n\n${body}`)) return;
+
+        // Send what is on screen, not what was last saved
+        const saved = await noteEmailRequest("", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: noteEmailPayload(),
+        }, "Could not save the email before sending.");
+        if (!saved) return;
+
+        const button = document.getElementById("noteEmailSendButton");
+        button.disabled = true;
+        button.textContent = "Sending…";
+        const data = await noteEmailRequest("/send", { method: "POST" }, "The email could not be sent.");
+        button.textContent = "Send Email";
+        if (data && data.message) showToast(data.message);
+    }
+
+    noteEmailLoad();
+
+    // The client's producer in Agency Zoom, who is emailed the note on approval
+    const CALL_APPROVED = {{ 'true' if transcript.status.value == 'approved' else 'false' }};
+
+    // The client's Agency Zoom tags, and the language their emails go in. Setting
+    // the language here holds for every later call from this client.
+    async function loadClientTags() {
+        const cell = document.getElementById("contextTags");
+        const select = document.getElementById("clientLanguageSelect");
+        const note = document.getElementById("clientLanguageNote");
+        let data;
+        try {
+            const response = await fetch(`/api/transcripts/${AZ_TRANSCRIPT_ID}/client-tags`);
+            if (!response.ok) throw new Error();
+            data = await response.json();
+        } catch (error) {
+            cell.textContent = "-";
+            return;
+        }
+        renderClientTags(data);
+    }
+
+    function renderClientTags(data) {
+        const cell = document.getElementById("contextTags");
+        const select = document.getElementById("clientLanguageSelect");
+        const note = document.getElementById("clientLanguageNote");
+        cell.innerHTML = "";
+        if (!data.linked) {
+            cell.textContent = "Link the client first";
+        } else if (!data.tags.length) {
+            cell.textContent = data.found ? "No tags" : "-";
+        } else {
+            data.tags.forEach(tag => {
+                const chip = document.createElement("span");
+                chip.className = "tag-chip";
+                chip.textContent = tag;
+                cell.appendChild(chip);
+            });
+        }
+        if (data.chosen) {
+            const chip = document.createElement("span");
+            chip.className = "tag-chip chosen";
+            chip.title = data.chosen_by ? `Set here by ${data.chosen_by}` : "Set here";
+            chip.textContent = data.chosen === "es" ? "Spanish (set here)" : "English (set here)";
+            if (cell.textContent === "No tags" || cell.textContent === "-") cell.textContent = "";
+            cell.appendChild(chip);
+        }
+        select.disabled = !data.linked;
+        select.value = data.chosen || "";
+        select.options[0].textContent = data.tag_language
+            ? `From tags (${data.tag_language === "es" ? "Spanish" : "English"})`
+            : "From the call";
+        note.textContent = data.linked
+            ? (data.language === "en" ? "Emails go in English." : `Emails go in ${data.language_name} and English.`)
+            : "";
+    }
+
+    async function setClientLanguage(select) {
+        const body = new FormData();
+        body.append("language", select.value);
+        select.disabled = true;
+        try {
+            const response = await fetch(`/api/transcripts/${AZ_TRANSCRIPT_ID}/client-language`, { method: "POST", body });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.detail || "The language could not be saved.");
+            renderClientTags(data);
+            showToast(data.chosen
+                ? `This client is now emailed in ${data.chosen === "es" ? "Spanish and English" : "English"}`
+                : "Language goes back to the client's tags");
+            noteEmailLoad();
+        } catch (error) {
+            showToast(error.message);
+            select.disabled = false;
+        }
+    }
+
+    async function loadProducer() {
+        const cell = document.getElementById("contextProducer");
+        const status = document.getElementById("producerStatus");
+        cell.textContent = "Checking…";
+        status.textContent = "";
+        let data;
+        try {
+            const response = await fetch(`/api/transcripts/{{ transcript.id }}/producer`);
+            if (!response.ok) throw new Error();
+            data = await response.json();
+        } catch (error) {
+            cell.textContent = "-";
+            // The server checks again on approval, so a failed lookup here
+            // does not hold the agent up
+            producerProblem = null;
+            refreshReviewRequirements();
+            return;
+        }
+        const producer = data.producer;
+        producerProblem = !data.required || !data.linked ? null
+            : data.error ? null
+            : !producer ? "assign the producer for this client under Match the client."
+            : !producer.email ? `${producer.name || "The producer"} has no email in Agency Zoom; choose another producer.`
+            : null;
+        refreshReviewRequirements();
+        cell.textContent = producer ? producer.name || "Unnamed producer" : (data.linked ? "None in Agency Zoom" : "Link the client first");
+        cell.title = producer && producer.policy ? `Producer on ${producer.policy}`
+            : producer && producer.source === "chosen" ? "Chosen here for this client" : "";
+        renderProducerPicker(data);
+
+        if (data.emailed_at) {
+            status.textContent = `Note emailed to ${data.emailed_to || "the producer"} on ${new Date(data.emailed_at + "Z").toLocaleString()}.`;
+        } else if (producer && !producer.email) {
+            status.textContent = `No email for ${producer.name || "this producer"} in Agency Zoom, so they will not be emailed.`;
+        } else if (producer && CALL_APPROVED) {
+            status.innerHTML = "";
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "btn-secondary";
+            button.textContent = `Email the note to ${producer.name || "the producer"}`;
+            button.onclick = () => emailProducer(button);
+            status.append(button);
+        } else if (producer) {
+            status.textContent = `${producer.name || "The producer"} is emailed a summary of the note when this call is approved.`;
+        }
+    }
+
+    // Choose the producer when Agency Zoom names none, or correct the one it names.
+    // Saved against the client, so later calls from them use it too.
+    let producerEmployees = null;
+
+    async function renderProducerPicker(data) {
+        const picker = document.getElementById("producerPicker");
+        const cell = document.getElementById("contextProducer");
+        if (!data.linked) { picker.hidden = true; return; }
+        const producer = data.producer;
+        // Open straight away when there is nobody; otherwise behind a "change" link
+        picker.hidden = !!producer && !!producer.email;
+        if (producer) {
+            const change = document.createElement("button");
+            change.type = "button";
+            change.className = "link-button";
+            change.textContent = "change";
+            change.onclick = () => { picker.hidden = !picker.hidden; };
+            cell.append(" ", change);
+        }
+
+        if (producerEmployees === null) {
+            try {
+                const response = await fetch(`/api/transcripts/{{ transcript.id }}/follow-up/assignees`);
+                producerEmployees = response.ok ? ((await response.json()).employees || []) : [];
+            } catch (error) { producerEmployees = []; }
+        }
+        const select = document.getElementById("producerSelect");
+        select.innerHTML = "";
+        if (producer && producer.source === "chosen") {
+            select.add(new Option("Use Agency Zoom's producer", ""));
+        } else {
+            const prompt = new Option(producerEmployees.length ? "Choose a producer…" : "Could not load Agency Zoom users", "");
+            prompt.disabled = true;
+            select.add(prompt);
+        }
+        producerEmployees.forEach(employee => select.add(new Option(employee.name, employee.id)));
+        select.value = producer && producer.source === "chosen" ? String(producer.employee_id) : "";
+    }
+
+    async function chooseProducer(select) {
+        const body = new FormData();
+        body.append("employee_id", select.value);
+        select.disabled = true;
+        try {
+            const response = await fetch(`/api/transcripts/{{ transcript.id }}/producer`, { method: "POST", body });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.detail || "The producer could not be saved.");
+            showToast(select.value
+                ? `${select.selectedOptions[0].textContent} is now the producer for this client`
+                : "Using Agency Zoom's producer for this client");
+        } catch (error) {
+            showToast(error.message);
+        } finally {
+            select.disabled = false;
+        }
+        loadProducer();
+    }
+
+    async function emailProducer(button) {
+        button.disabled = true;
+        button.textContent = "Sending…";
+        try {
+            const response = await fetch(`/api/transcripts/{{ transcript.id }}/producer/email`, { method: "POST" });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.detail || "The email could not be sent.");
+            showToast(data.message);
+        } catch (error) {
+            showToast(error.message);
+        }
+        loadProducer();
+    }
+
+    loadProducer();
+    loadClientTags();
+
+    let assignedAgentValue = "{{ transcript.assigned_to or '' }}";
+
+    async function assignCall(picker) {
+        const note = document.getElementById("assignAgentNote");
+        const name = picker.value ? picker.selectedOptions[0].textContent : "Unassigned";
+        const body = new FormData();
+        body.append("assigned_to", picker.value);
+        picker.disabled = true;
+        note.textContent = "Saving…";
+        try {
+            const response = await fetch(`/admin/transcripts/{{ transcript.id }}/assign`, { method: "POST", body });
+            if (!response.ok) throw new Error();
+            const data = await response.json().catch(() => ({}));
+            assignedAgentValue = picker.value;
+            document.getElementById("contextAssignedTo").textContent = name;
+            note.textContent = picker.value
+                ? `Assigned to ${name}${data.emailed ? " and emailed them" : ""}.`
+                : "Unassigned.";
+            showToast(picker.value ? `Call assigned to ${name}` : "Call unassigned");
+        } catch (error) {
+            picker.value = assignedAgentValue;
+            note.textContent = "Could not save the assignment. Please try again.";
+        } finally {
+            picker.disabled = false;
+        }
+    }
+
+    function showToast(message) {
+        const toast = document.getElementById("toast");
+        toast.innerText = message;
+        toast.style.display = "block";
+
+        setTimeout(() => {
+            toast.style.display = "none";
+        }, 3000);
+    }
+</script>
+
+{% endblock %}

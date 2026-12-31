@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+
+{% block title %}Edit User{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="/static/css/edit_user.css">
+{% endblock %}
+
+{% block content %}
+
+<h2>Edit User Token</h2>
+
+<div class="form-container surface">
+
+    {% if user %}
+    <form method="post" action="/admin/edit-user/{{ user.token_id }}">
+
+        <label>User ID (RingCentral extension number)</label>
+        <input type="text" name="user_id" value="{{ user.user_id }}" required>
+        <small style="display:block; margin:-6px 0 12px; opacity:0.8;">
+            This must be the extension number, such as 101 — not an email address. Calls answered on
+            this extension are assigned to this user, and their Agency Zoom notes and tasks are
+            attributed to the Agency Zoom user below.
+        </small>
+        {% if "@" in (user.user_id or "") %}
+        <div style="font-size:0.85rem; color:#9b1c1c; margin:-6px 0 12px;">
+            This is an email address, so no call can match it. Calls carry an extension number, so
+            nothing is being assigned to this user. Replace it with their extension.
+        </div>
+        {% endif %}
+
+        <label>Display name</label>
+        <input type="text" name="display_name" value="{{ user.display_name or '' }}"
+               placeholder="e.g. Henry Hernandez">
+        <small style="display:block; margin:-6px 0 12px; opacity:0.8;">Shown wherever calls are assigned, in place of the extension number. Leave blank to show the number.</small>
+
+        <label>Email</label>
+        <input type="email" name="email" value="{{ user.email or '' }}"
+               placeholder="name@columbiabasininsurance.com">
+        <small style="display:block; margin:-6px 0 12px; opacity:0.8;">
+            Direct user email only. Review notices follow the Agency Zoom user assigned below;
+            the shared info@ mailbox is never used.
+        </small>
+
+
+        <label>Transfer number for carrier calls</label>
+        <input type="tel" name="transfer_number" value="{{ user.transfer_number or '' }}" placeholder="e.g. 509-555-0123">
+        <small style="display:block; margin:-6px 0 12px; opacity:0.8;">
+            Carrier Connect hands the carrier to this phone when this person places the call.
+            Use their direct 10-digit number, not an extension. The email above must be the one
+            they sign in with.
+        </small>
+
+        <label>Agency Zoom user</label>
+        {% if employees %}
+        <select name="agency_zoom_employee_id" onchange="document.getElementById('az-id').value = this.value;">
+            <option value="">— match automatically by email —</option>
+            {% for employee in employees %}
+            <option value="{{ employee.id }}" {% if employee.id == user.agency_zoom_employee_id %}selected{% endif %}>
+                {{ employee.name }}{% if employee.email %} ({{ employee.email }}){% endif %}
+            </option>
+            {% endfor %}
+        </select>
+        {% else %}
+        <div style="font-size:0.85rem; color:#9b1c1c; margin-bottom:6px;">
+            The Agency Zoom user list could not be loaded{% if employee_error %}: {{ employee_error }}{% endif %}.
+            Enter the user id below instead.
+        </div>
+        {% endif %}
+        <input type="text" id="az-id" name="agency_zoom_employee_id_manual"
+               value="{{ user.agency_zoom_employee_id or '' }}"
+               placeholder="Agency Zoom user id, e.g. 8803">
+        <small style="display:block; margin:-6px 0 12px; opacity:0.8;">
+            Notes and tasks for this agent's calls are attributed to this Agency Zoom user.
+            Pick one above or type the id here; whatever is in this box is what gets
+            saved, and an empty box means match by email.
+        </small>
+
+        <label>User Token (Pushover key, optional)</label>
+        <input type="text" name="user_token" value="{{ user.token or '' }}">
+
+        <div class="btn-group">
+            <button type="submit">Update</button>
+            <a href="/admin/dashboard" class="cancel-btn">Cancel</a>
+        </div>
+
+    </form>
+    {% else %}
+        <div class="error">User not found</div>
+    {% endif %}
+
+</div>
+
+{% endblock %}
