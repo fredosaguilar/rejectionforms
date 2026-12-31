@@ -386,7 +386,20 @@ app.listen(PORT, async () => {
        seed row with ON CONFLICT DO NOTHING — so booting applies whatever is
        missing and leaves the rest alone. */
     await db.query(fs.readFileSync(path.join(__dirname, 'db', 'schema.sql'), 'utf8'));
-    await db.query(fs.readFileSync(path.join(__dirname, 'db', 'esign.sql'), 'utf8'));
+    // Fresh databases have not yet created the recipient and field tables.
+    // Defer those two idempotent ALTER statements until the base e-sign schema is complete.
+    const esignDDL = fs.readFileSync(path.join(__dirname, 'db', 'esign.sql'), 'utf8');
+    const deferred = [
+      'ALTER TABLE envelope_fields ADD COLUMN IF NOT EXISTS nat_w REAL;',
+      'ALTER TABLE envelope_recipients ADD COLUMN IF NOT EXISTS signature_mode TEXT;',
+    ];
+    let freshDDL = esignDDL;
+    for (const statement of deferred) {
+      if (!freshDDL.includes(statement)) throw new Error('Unexpected e-sign schema version');
+      freshDDL = freshDDL.replace(statement, '');
+    }
+    await db.query(freshDDL);
+    await db.query(deferred.join('\n'));
     await db.query(fs.readFileSync(path.join(__dirname, 'db', 'payments.sql'), 'utf8'));
     await db.query(`
       CREATE TABLE IF NOT EXISTS portal_sso_codes (
