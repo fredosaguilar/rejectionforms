@@ -3,11 +3,12 @@
 {% block title %}Transcript Detail{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="/static/css/transcript_detail.css">
+<link rel="stylesheet" href="/static/css/transcript_detail.css?v={{ build }}">
 {% endblock %}
 
 {% block content %}
 
+<a class="back-link" href="/admin/transcripts">← Back to calls</a>
 <header class="review-page-header">
     <div>
         <span class="eyebrow">CALL REVIEW WORKSPACE</span>
@@ -321,6 +322,11 @@
 <div id="toast" class="toast"></div>
 
 <script>
+    // Jumping to a section is not a place to come back to, so Back leaves the call.
+    document.querySelectorAll('.review-overview a').forEach(link => link.addEventListener('click', event => {
+        event.preventDefault();
+        document.querySelector(link.hash).scrollIntoView({ behavior: 'smooth' });
+    }));
     const AZ_TRANSCRIPT_ID = "{{ transcript.id }}";
     let clientMatchReady = false;
     // Every approved note goes to the client's producer, so one has to be

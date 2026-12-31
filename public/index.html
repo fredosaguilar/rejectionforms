@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>E&O Forms — Columbia Basin Insurance</title>
+<link rel="icon" href="/cbi-icon.png">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="/money.js"></script>
 <style>
@@ -162,13 +163,12 @@ textarea{resize:vertical;min-height:60px;line-height:1.5}
 </head>
 <body>
 <nav class="nav">
-  <div class="nav-left">
-    <img src="/logo.jpg" alt="Columbia Basin Insurance" class="nav-logo">
-    <div>
-      <div class="nav-brand">Columbia Basin Insurance</div>
-      <div class="nav-brand-sub">Agency Hub</div>
-    </div>
-  </div>
+  <a href="/" class="nav-left" id="nav-home" aria-label="Columbia Basin Insurance agency hub">
+    <img src="/cbi-logo.png" alt="Columbia Basin Insurance" class="brand-logo">
+    <span class="nav-brand-sub">Agency Hub</span>
+  </a>
+  <!-- Client documents still carry the logo they were designed around. -->
+  <img src="/logo.jpg" alt="" class="nav-logo" hidden style="display:none!important">
   <div class="nav-right">
     <div class="nav-pills" style="display:flex;align-items:center;gap:4px;background:rgba(255,255,255,.1);border-radius:6px;padding:3px;margin-right:8px">
       <a href="/" id="nav-eo" style="padding:5px 14px;border-radius:4px;font-size:12px;background:rgba(255,255,255,.15);color:#fff;text-decoration:none">E&O Forms</a>
@@ -1554,5 +1554,6 @@ function showT(msg,type){const t=document.getElementById('toast');t.textContent=
 <script src="/fee-agreement.js"></script>
 <script src="/esign.js"></script>
 <script src="/payments.js"></script>
+<script src="/navigation.js"></script>
 </body>
 </html>

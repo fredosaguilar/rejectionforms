@@ -3,12 +3,13 @@
 {% block title %}Edit User{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="/static/css/edit_user.css">
+<link rel="stylesheet" href="/static/css/edit_user.css?v={{ build }}">
 {% endblock %}
 
 {% block content %}
 
-<h2>Edit User Token</h2>
+<a class="back-link" href="/admin/dashboard">← Back to Overview</a>
+<h2>Edit agent</h2>
 
 <div class="form-container surface">
 

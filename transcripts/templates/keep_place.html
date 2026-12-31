@@ -1,0 +1,24 @@
+{# Puts a page back where it was scrolled to, however it is reopened: the
+   browser does this for its own Back button, but not for a link or a menu. #}
+<script>
+(() => {
+    const key = 'cbi-place:' + location.pathname;
+    // Messages such as "Deleted 2 calls" are for once, not for every return.
+    const address = new URL(location.href);
+    ['deleted', 'error', 'rescanning', 'reprocessing', 'updated'].forEach(name => address.searchParams.delete(name));
+    if (address.href !== location.href) history.replaceState(history.state, '', address);
+    const here = address.search;
+    const read = () => { try { return JSON.parse(sessionStorage.getItem(key)) || {}; } catch (e) { return {}; } };
+    const save = more => { try { sessionStorage.setItem(key, JSON.stringify({ ...read(), here, y: scrollY, ...more })); } catch (e) { /* storage off */ } };
+    const last = read();
+    if (last.here === here) {
+        const row = last.opened && document.getElementById('row-' + last.opened);
+        if (row) row.classList.add('last-opened');
+        if (last.y) requestAnimationFrame(() => window.scrollTo({ top: last.y, behavior: 'instant' }));
+    } else save({ y: 0, opened: null });
+    addEventListener('pagehide', () => save());
+    window.rememberOpened = id => save({ opened: id });
+    // Kept whole by the browser and shown again: the calls may have moved on.
+    addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+})();
+</script>

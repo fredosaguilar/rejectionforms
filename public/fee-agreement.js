@@ -183,7 +183,6 @@ function setNav(feeActive){
 if(navBtn){
   navBtn.addEventListener('click', function(e){
     e.preventDefault();
-    history.pushState({}, '', '/fee-agreement');
     ST('fee');
   });
 }

@@ -63,6 +63,15 @@ class CarrierLine(Base):
     updated_at = Column(TIMESTAMP, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+class CallListView(Base):
+    """How each person last left the call list, so it opens that way again."""
+    __tablename__ = "call_list_views"
+
+    username = Column(String, primary_key=True)
+    query = Column(Text, nullable=False)  # the list's own query string
+    updated_at = Column(TIMESTAMP, nullable=False)
+
+
 class ClientLanguage(Base):
     """The language an agent set for an Agency Zoom client on a call page.
 

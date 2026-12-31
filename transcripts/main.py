@@ -11,7 +11,7 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s:%(name)s:%(message
 import re
 import threading
 import time
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import requests
 from typing import List, Optional
@@ -22,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import desc, func, or_
 from sqlalchemy import true as sqlalchemy_true
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -33,6 +33,7 @@ from schemas import (ClientNoteEmailSend, ClientNoteEmailUpdate, TranscriptCreat
                      UpdateTranscriptRequest, FollowUpTaskUpdate)
 from send_notification import send_push_notification
 import alerts
+import call_list
 import client_note_email
 import producer_note_email
 import transcription
@@ -85,8 +86,10 @@ def _build_fingerprint() -> str:
     """
     base = os.path.dirname(os.path.abspath(__file__))
     digest = hashlib.sha256()
-    for name in ("main.py", "client_note_email.py", "transcription.py",
-                 "ringcentral_utils.py", "templates/transcript_detail.html"):
+    names = sorted(name for folder, ending in (("", ".py"), ("templates", ".html"), ("static/css", ".css"))
+                   for name in (os.path.join(folder, f) for f in os.listdir(os.path.join(base, folder)))
+                   if name.endswith(ending))
+    for name in names:
         try:
             with open(os.path.join(base, name), "rb") as handle:
                 # Line endings are normalised because git on Windows rewrites
@@ -832,6 +835,8 @@ def hub_url(request: Request) -> str:
 
 
 templates.env.globals["hub_url"] = hub_url
+# In the stylesheet addresses, so a browser never pairs a new page with an old style.
+templates.env.globals["build"] = BUILD_FINGERPRINT
 
 
 def format_call_time(value) -> str:
@@ -1402,6 +1407,22 @@ def logout(request: Request):
     return response
 
 
+def _long_enough():
+    """Leaves out calls that positively say they were short.
+
+    A missing length is not a short call, and neither is a zero: a zero-second
+    recording is far more likely a field nobody filled in. With the threshold
+    off, nothing is hidden at all.
+    """
+    if not MIN_CALL_SECONDS:
+        return sqlalchemy_true()
+    return or_(
+        models.TranscriptResponse.usage_sec.is_(None),
+        models.TranscriptResponse.usage_sec <= 0,
+        models.TranscriptResponse.usage_sec >= MIN_CALL_SECONDS,
+    )
+
+
 @app.get("/admin/dashboard")
 # Render the dashboard with all registered notification users.
 def dashboard(request: Request, db: Session = Depends(get_db)):
@@ -1454,8 +1475,15 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
             desc(models.TranscriptionAttempt.updated_at)).limit(10).all(),
     }
 
+    to_review = db.query(models.TranscriptResponse).filter(
+        _long_enough(), models.TranscriptResponse.status == models.TranscriptStatus.pending.value)
+
     context = {
         "request": request,
+        "to_review": to_review.count(),
+        "unassigned": to_review.filter(or_(
+            models.TranscriptResponse.assigned_to.is_(None),
+            models.TranscriptResponse.assigned_to == "")).count(),
         "users_tokens": users_tokens,
         "seen_extensions": seen_extensions,
         "sync_status": sync_status,
@@ -1669,6 +1697,25 @@ def list_transcripts(request: Request, db: Session = Depends(get_db)):
         return RedirectResponse(url="/", status_code=303)
 
     params = request.query_params
+    username = admin.username
+    messages = {name: params[name] for name in call_list.MESSAGES if params.get(name)}
+    try:
+        if params.get("clear"):
+            call_list.forget(db, username)
+            return RedirectResponse(url=call_list.address({}), status_code=303)
+        if "assigned_to" not in params:
+            # Opened from a menu or after an action: carry on where they were.
+            view = {**call_list.recall(db, username), **call_list.chosen(params)}
+            return RedirectResponse(url=call_list.address(view, messages), status_code=303)
+        view = call_list.chosen(params)
+        if not call_list.is_tidy(request.url.query, view):
+            return RedirectResponse(url=call_list.address(view, messages), status_code=303)
+        call_list.remember(db, username, view)
+    except SQLAlchemyError:
+        # Remembering is a convenience; the calls matter more.
+        logger.exception("Could not read or save the call list view")
+        db.rollback()
+
     q = _clean_string(params.get("q"))
     status_filter = _clean_string(params.get("status"))
     assigned_filter = _clean_string(params.get("assigned_to"))
@@ -1683,16 +1730,7 @@ def list_transcripts(request: Request, db: Session = Depends(get_db)):
     except ValueError:
         per_page = 50
 
-    # Only ever hides a call that positively says it was short. A missing
-    # length is not a short call, and neither is a zero -- a zero-second
-    # recording is far more likely a field nobody filled in than a call that
-    # truly lasted no time. With the threshold off, nothing is hidden at all.
-    long_enough = or_(
-        models.TranscriptResponse.usage_sec.is_(None),
-        models.TranscriptResponse.usage_sec <= 0,
-        models.TranscriptResponse.usage_sec >= MIN_CALL_SECONDS,
-    ) if MIN_CALL_SECONDS else sqlalchemy_true()
-
+    long_enough = _long_enough()
     query = db.query(models.TranscriptResponse).filter(long_enough)
     if q:
         like = f"%{q}%"
@@ -1707,12 +1745,9 @@ def list_transcripts(request: Request, db: Session = Depends(get_db)):
                 models.TranscriptResponse.agency_zoom_customer_name.ilike(like),
             )
         )
-    if status_filter in {status.value for status in models.TranscriptStatus}:
-        query = query.filter(models.TranscriptResponse.status == status_filter)
-    # An agent opening this page wants their own work, not the agency's. The
-    # default is theirs plus anything nobody owns yet -- because unassigned
-    # calls are precisely the ones that get missed when everybody assumes
-    # somebody else can see them. "All assignees" is one click away.
+    # Every call by default, assigned or not. "mine" is the agent's own plus
+    # anything nobody owns yet, because unassigned calls are the ones that get
+    # missed when everybody assumes somebody else can see them.
     viewer_extension = _viewer_extension(db, admin)
     unowned = or_(
         models.TranscriptResponse.assigned_to.is_(None),
@@ -1720,19 +1755,25 @@ def list_transcripts(request: Request, db: Session = Depends(get_db)):
     )
     if assigned_filter == "unassigned":
         query = query.filter(unowned)
-    elif assigned_filter == "all":
-        pass
-    elif assigned_filter:
+    elif assigned_filter == "mine":
+        if viewer_extension:
+            query = query.filter(
+                or_(models.TranscriptResponse.assigned_to == viewer_extension, unowned))
+    elif assigned_filter and assigned_filter != "all":
         query = query.filter(models.TranscriptResponse.assigned_to == assigned_filter)
-    elif viewer_extension:
-        query = query.filter(
-            or_(models.TranscriptResponse.assigned_to == viewer_extension, unowned))
     parsed_from = _parse_iso_datetime(date_from)
     if parsed_from:
         query = query.filter(models.TranscriptResponse.start_time >= parsed_from)
     parsed_to = _parse_iso_datetime(date_to)
     if parsed_to:
         query = query.filter(models.TranscriptResponse.start_time < parsed_to + timedelta(days=1))
+
+    # Counted before the status is applied, so each tab says what it would show.
+    approved_count = query.filter(
+        models.TranscriptResponse.status == models.TranscriptStatus.approved.value).count()
+    total_all = query.count()
+    if status_filter in {status.value for status in models.TranscriptStatus}:
+        query = query.filter(models.TranscriptResponse.status == status_filter)
 
     total_filtered = query.count()
     pages = max(math.ceil(total_filtered / per_page), 1)
@@ -1747,13 +1788,6 @@ def list_transcripts(request: Request, db: Session = Depends(get_db)):
         .all()
     )
 
-    total_all = db.query(func.count(models.TranscriptResponse.id)).filter(long_enough).scalar() or 0
-    approved_count = (
-        db.query(func.count(models.TranscriptResponse.id))
-        .filter(long_enough)
-        .filter(models.TranscriptResponse.status == models.TranscriptStatus.approved.value)
-        .scalar()
-    ) or 0
     pending_count = total_all - approved_count
 
     # The extension is what gets stored; the name is what gets read
@@ -1762,14 +1796,15 @@ def list_transcripts(request: Request, db: Session = Depends(get_db)):
     filter_params = {
         "q": q or "",
         "status": status_filter or "",
-        "assigned_to": assigned_filter or "",
+        "assigned_to": assigned_filter or "all",
         "date_from": date_from or "",
         "date_to": date_to or "",
         "per_page": per_page,
     }
-    base_query_string = "&".join(
-        f"{key}={value}" for key, value in filter_params.items() if value not in ("", None)
-    )
+    base_query_string = urlencode(
+        {key: value for key, value in filter_params.items() if value not in ("", None)})
+    tab_query_string = urlencode(
+        {key: value for key, value in filter_params.items() if value not in ("", None) and key != "status"})
 
     return templates.TemplateResponse(request, "transcripts.html", {
         "request": request,
@@ -1786,6 +1821,8 @@ def list_transcripts(request: Request, db: Session = Depends(get_db)):
         "pending_count": pending_count,
         "filters": filter_params,
         "base_query_string": base_query_string,
+        "tab_query_string": tab_query_string,
+        "is_filtered": bool(q or status_filter or date_from or date_to or filter_params["assigned_to"] != "all"),
         "row_offset": (page - 1) * per_page,
     })
 

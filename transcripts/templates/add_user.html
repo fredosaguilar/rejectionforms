@@ -3,12 +3,13 @@
 {% block title %}Add User{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="/static/css/add_user.css">
+<link rel="stylesheet" href="/static/css/add_user.css?v={{ build }}">
 {% endblock %}
 
 {% block content %}
 
-<h2>Add User</h2>
+<a class="back-link" href="/admin/dashboard">← Back to Overview</a>
+<h2>Add agent</h2>
 
 <div class="form-container surface">
     <form method="post" action="/admin/add-user">

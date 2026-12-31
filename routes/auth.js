@@ -144,26 +144,29 @@ function loginPage(error, withGoogle) {
     : error === 'noaccount' ? 'That Google account has no active hub account. Ask an admin to add you.' : '';
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Sign In — Columbia Basin Insurance</title>
+<link rel="icon" href="/cbi-icon.png">
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
-body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#f4f2ee;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:1rem}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#f4f6f4;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:1rem}
 .card{background:#fff;border:1px solid #e0dcd4;border-radius:12px;padding:2.5rem 2rem;width:100%;max-width:380px}
-.card::before{content:'';display:block;height:4px;background:#0f2644;border-radius:4px 4px 0 0;margin:-2.5rem -2rem 2rem}
+.brand{background:#003a36;border-radius:11px 11px 0 0;margin:-2.5rem -2rem 1.75rem;padding:1.75rem;display:flex;justify-content:center}
+.brand img{height:100px;width:auto}
 h1{font-size:20px;font-weight:500;color:#1a1a1a;margin-bottom:4px}
 p{font-size:13px;color:#6b6560;margin-bottom:1.5rem}
 label{font-size:12px;font-weight:500;color:#6b6560;display:block;margin-bottom:4px}
 input{width:100%;padding:9px 11px;font-size:14px;border:1px solid #d4cfc6;border-radius:8px;outline:none;margin-bottom:14px;font-family:inherit}
-input:focus{border-color:#0f2644}
-button{width:100%;padding:10px;background:#0f2644;color:#fff;border:none;border-radius:8px;font-size:14px;font-weight:500;cursor:pointer;font-family:inherit}
+input:focus{border-color:#003a36}
+button{width:100%;padding:10px;background:#003a36;color:#fff;border:none;border-radius:8px;font-size:14px;font-weight:500;cursor:pointer;font-family:inherit}
 button:hover{opacity:0.88}
-.google{display:block;padding:10px;border:1px solid #0f2644;border-radius:8px;color:#0f2644;font-size:14px;font-weight:500;text-align:center;text-decoration:none}
-.google:hover{background:#f4f2ee}
+.google{display:block;padding:10px;border:1px solid #003a36;border-radius:8px;color:#003a36;font-size:14px;font-weight:500;text-align:center;text-decoration:none}
+.google:hover{background:#f4f6f4}
 .or{font-size:12px;color:#6b6560;text-align:center;margin:14px 0}
 .err{background:#fef2f2;color:#991b1b;font-size:13px;padding:9px 12px;border-radius:8px;margin-bottom:14px}
 </style></head><body>
 <div class="card">
-  <h1>Columbia Basin Insurance</h1>
-  <p>Agency Portal — Sign In</p>
+  <div class="brand"><img src="/cbi-logo.png" alt="Columbia Basin Insurance" width="202" height="100"></div>
+  <h1>Sign in</h1>
+  <p>Agency Hub</p>
   ${msg ? `<div class="err">${msg}</div>` : ''}
   ${withGoogle ? '<a class="google" href="/login/google">Sign in with Google</a><div class="or">or use your password</div>' : ''}
   <form method="POST" action="/login">

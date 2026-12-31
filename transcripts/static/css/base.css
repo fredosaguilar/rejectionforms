@@ -57,7 +57,7 @@ p { margin: 0 0 10px; }
     position: sticky;
     top: 0;
     z-index: 100;
-    background: #0b3033;
+    background: #003a36;
     border-bottom: 1px solid rgba(255,255,255,0.08);
     box-shadow: 0 8px 24px rgba(11,48,51,0.16);
 }
@@ -66,44 +66,18 @@ p { margin: 0 0 10px; }
     display: flex;
     align-items: center;
     gap: 12px;
-    min-width: 255px;
     text-decoration: none;
 }
 
-.nav-logo {
-    width: 62px;
-    height: 48px;
-    background: rgba(255,255,255,0.05);
-    border: 1px solid rgba(255,255,255,0.13);
-    border-radius: 10px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
-    padding: 4px 6px;
-    flex-shrink: 0;
-}
-
-.nav-logo img {
-    display: block;
-    height: 100%;
-    object-fit: contain;
-    width: 100%;
-}
-
-.nav-brand-copy { display: flex; flex-direction: column; gap: 2px; }
-.nav-brand-copy strong {
-    color: #fff;
-    font-size: 0.9rem;
-    font-weight: 500;
-    letter-spacing: -0.01em;
-    white-space: nowrap;
-}
-.nav-brand-copy small {
-    color: #e6b849;
-    font-size: 0.61rem;
+.brand-logo { display: block; height: 50px; width: auto; }
+.brand-sub {
+    border-left: 1px solid rgba(255,255,255,0.2);
+    color: #a5e800;
+    font-size: 0.66rem;
     font-weight: 700;
-    letter-spacing: 0.05em;
+    letter-spacing: 0.06em;
+    padding-left: 12px;
+    text-transform: uppercase;
     white-space: nowrap;
 }
 
@@ -435,12 +409,10 @@ tbody tr:nth-child(even):hover { background: #f2f6fb; }
     .container { padding: 20px 16px 28px; }
     .navbar { flex-wrap: wrap; gap: 12px; min-height: 72px; padding: 12px 16px; }
     .nav-left { min-width: 0; }
-    .nav-logo { height: 40px; width: 48px; }
-    .nav-brand-copy strong { font-size: 0.82rem; }
-    .nav-brand-copy small { display: none; }
+    .brand-logo { height: 44px; }
     .nav-menu-toggle { display: inline-flex; margin-left: auto; }
     .nav-right {
-        background: #0b3033;
+        background: #003a36;
         border-top: 1px solid rgba(255,255,255,0.1);
         display: none;
         flex-basis: 100%;
@@ -458,3 +430,6 @@ tbody tr:nth-child(even):hover { background: #f2f6fb; }
     .table-container { overflow-x: auto; -webkit-overflow-scrolling: touch; }
     .search-bar input { max-width: none; }
 }
+
+.back-link { color: var(--muted); display: inline-block; font-size: 0.86rem; font-weight: 600; margin-bottom: 14px; text-decoration: none; }
+.back-link:hover { color: var(--text); text-decoration: underline; }
