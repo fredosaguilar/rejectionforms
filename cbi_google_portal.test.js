@@ -19,3 +19,20 @@ test('reject unsupported algorithms and bad signatures',()=>{assert.throws(()=>v
 test('existing active role only, ambiguous users rejected',async()=>{let args;const agent={id:7,email:'employee@example.com',name:'Employee',role:'agent'};const db={query:async(...a)=>{args=a;return{rows:[agent]}}};assert.deepEqual(await activeAgent(db,agent.email),agent);assert.match(args[0],/active = TRUE/);assert.deepEqual(args[1],[agent.email]);assert.equal(await activeAgent({query:async()=>({rows:[]})},agent.email),null);assert.equal(await activeAgent({query:async()=>({rows:[agent,agent]})},agent.email),null);assert.equal(await activeAgent({query:async()=>({rows:[{...agent,role:'owner'}]})},agent.email),null)});
 test('carrier admin-only, escaped dashboard output',()=>{const html=dashboard(cfg,{name:'<script>alert(1)</script>',role:'agent'},'fake');assert.match(html,/&lt;script&gt;/);assert.ok(!html.includes('href="/portal/launch/carrier"'));assert.match(dashboard(cfg,{role:'admin'},'fake'),/href="\/portal\/launch\/carrier"/);assert.match(loginPage(cfg),/Sign in with Google/);assert.ok(!loginPage(config({})).includes('href="/portal/google"'))});
 test('feature-off gate never queries DB or changes sessions',()=>{const calls=[];const app={get:(...args)=>calls.push(args),post:(...args)=>calls.push(args)};registerCentralPortal(app,{query:()=>assert.fail('DB touched')},{});const [path,gate]=calls[0];assert.equal(path,'/portal');let status;gate({}, {set(){},sendStatus(x){status=x}},()=>assert.fail('next called'));assert.equal(status,404)});
+test('custom domain alias uses exact configured host and preserves temporary callback',()=>{
+  const env={...base,CBI_PORTAL_EXTRA_URL:'https://portal.acme.test',CBI_PORTAL_WORKSPACE_TOOLS_URL:'https://tools.portal.acme.test',CBI_PORTAL_WORKSPACE_ENABLED:'true'};
+  assert.equal(config(env,'portal.acme.test').callback,'https://portal.acme.test/portal/google/callback');
+  assert.equal(config(env,'malicious.test').callback,'https://portal.example.com/portal/google/callback');
+  assert.equal(config(env,'portal.acme.test').workspace,true);
+  assert.equal(config(env,'portal.example.com').workspace,false);
+  assert.equal(config({...env,CBI_PORTAL_WORKSPACE_TOOLS_URL:'https://portal.acme.test.evil.test'},'portal.acme.test').workspace,false);
+});
+test('workspace autoloads all three admin tools and restricts carrier for agents',()=>{
+  const {workspacePage}=require('./cbi_google_portal');
+  const html=workspacePage({...cfg,workspace:true},{role:'admin',name:'<script>'},'csrf');
+  assert.match(html,/iframe title="E&amp;O Forms" src="\/"/);
+  assert.match(html,/iframe title="CBI Transcripts" src="\/portal\/launch\/transcripts"/);
+  assert.match(html,/iframe title="Carrier Connect" src="\/portal\/launch\/carrier"/);
+  assert.match(html,/&lt;script&gt;/);
+  assert.doesNotMatch(workspacePage(cfg,{role:'agent'},'csrf'),/iframe title="Carrier Connect"/);
+});

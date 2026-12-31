@@ -16,8 +16,14 @@ function httpsOrigin(raw) {
   try { const u = new URL(raw); return u.protocol === 'https:' && !u.username && !u.password &&
       u.pathname === '/' && !u.search && !u.hash ? u.origin : null; } catch { return null; }
 }
-function config(env = process.env) {
-  const origin = httpsOrigin(env.CBI_PORTAL_BASE_URL);
+function config(env = process.env, requestHostname = '') {
+  const primary = httpsOrigin(env.CBI_PORTAL_BASE_URL);
+  const extra = httpsOrigin(env.CBI_PORTAL_EXTRA_URL);
+  // Never construct an OAuth redirect from an untrusted request hostname.
+  const origin = extra && requestHostname === new URL(extra).hostname ? extra : primary;
+  const toolsOrigin = httpsOrigin(env.CBI_PORTAL_WORKSPACE_TOOLS_URL);
+  const workspace = env.CBI_PORTAL_WORKSPACE_ENABLED === 'true' && !!origin &&
+    !!toolsOrigin && new URL(toolsOrigin).hostname.endsWith('.'+new URL(origin).hostname);
   const domain = String(env.CBI_GOOGLE_WORKSPACE_DOMAIN || '').toLowerCase();
   const client = env.CBI_GOOGLE_CLIENT_ID || '';
   const secret = env.CBI_GOOGLE_CLIENT_SECRET || '';
@@ -27,7 +33,8 @@ function config(env = process.env) {
     client.endsWith('.apps.googleusercontent.com') && secret.length >= 16 && sessionSecret.length >= 32;
   return { enabled, google:!!google, origin, domain, client, secret,
     callback: origin ? origin+'/portal/google/callback' : null,
-    transcripts: httpsOrigin(env.TRANSCRIPTS_BASE_URL || 'https://cbitranscripts.up.railway.app'),
+    workspace: !!workspace,
+    transcripts: workspace ? toolsOrigin : httpsOrigin(env.TRANSCRIPTS_BASE_URL || 'https://cbitranscripts.up.railway.app'),
     carrier: env.CBI_CENTRAL_CARRIER_ENABLED === 'true' };
 }
 function beginFlow(cfg, now=Date.now()) {
@@ -97,6 +104,11 @@ function loginPage(cfg,failed=false) {
 function dashboard(cfg,agent,csrf) {
   return page('Dashboard',`<header><strong>Columbia Basin Insurance</strong><form method="post" action="/portal/logout"><input type="hidden" name="csrf" value="${esc(csrf)}"><button type="submit">Sign out</button></form></header><main><small>Agency workspace</small><h1>Welcome, ${esc(agent.name||agent.email)}</h1><p>Open an agency tool using your existing account.</p><section><article class="card"><h2>E&amp;O Forms</h2><p>Manage forms, signed documents and requests.</p><a class="button" href="/">Open E&amp;O Forms</a></article><article class="card"><h2>CBI Transcripts</h2><p>Review calls and complete agency CRM notes.</p>${cfg.transcripts?'<a class="button" href="/portal/launch/transcripts">Open CBI Transcripts</a>':'<span class="disabled">Not configured</span>'}</article><article class="card"><h2>Carrier Connect</h2><p>Navigate carrier IVRs and transfer to your RingCentral line.</p>${cfg.carrier&&cfg.transcripts&&agent.role==='admin'?'<a class="button" href="/portal/launch/carrier">Open Carrier Connect</a>':'<span class="disabled">Restricted pilot · Not enabled</span>'}</article></section>${agent.role==='admin'?'<p><a href="/admin/agents">Manage agency users</a></p>':''}</main>`);
 }
+function workspacePage(cfg,agent,csrf) {
+  const iframe = (title,src) => `<article class="workspace-panel"><h2>${esc(title)}</h2><iframe title="${esc(title)}" src="${esc(src)}" loading="eager" referrerpolicy="no-referrer"></iframe></article>`;
+  const allowed = cfg.carrier && cfg.transcripts && agent.role === 'admin';
+  return page('Workspace',`<style>.workspace{max-width:none;padding:18px 24px 36px}.workspace h1{font-size:24px;margin:0 0 4px}.workspace small{display:block;margin-bottom:14px}.workspace-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:12px}.workspace-panel{border:1px solid #dedbd5;background:white;border-radius:12px;overflow:hidden}.workspace-panel:first-child{grid-column:1/-1}.workspace-panel h2{padding:12px 16px;margin:0;border-bottom:1px solid #dedbd5;font-size:16px}.workspace-panel iframe{display:block;width:100%;height:78vh;min-height:590px;border:0;background:#fff}.workspace-panel:not(:first-child) iframe{height:84vh}@media(max-width:1100px){.workspace-grid{grid-template-columns:1fr}.workspace-panel:first-child{grid-column:auto}}</style><header><strong>Columbia Basin Insurance</strong><form method="post" action="/portal/logout"><input type="hidden" name="csrf" value="${esc(csrf)}"><button type="submit">Sign out of all tools</button></form></header><main class="workspace"><h1>Agency workspace</h1><small>Signed in as ${esc(agent.name||agent.email)} · Isolated read-only pilot</small><section class="workspace-grid">${iframe('E&O Forms','/')}${iframe('CBI Transcripts','/portal/launch/transcripts')}${allowed?iframe('Carrier Connect','/portal/launch/carrier'):''}</section></main>`);
+}
 function headers(res) {
   res.set('Cache-Control','no-store'); res.set('Referrer-Policy','no-referrer');
   res.set('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
@@ -104,32 +116,37 @@ function headers(res) {
 const save = session => new Promise((resolve,reject)=>session.save(err=>err?reject(err):resolve()));
 const regenerate = req => new Promise((resolve,reject)=>req.session.regenerate(err=>err?reject(err):resolve()));
 function registerCentralPortal(app,db,env=process.env) {
-  const cfg=()=>config(env);
+  const cfg=(req)=>config(env,req?.hostname);
   async function current(req) {
     if(!req.session?.agentId||!req.session.email) return null;
     const agent=await activeAgent(db,req.session.email);
     return agent&&String(agent.id)===String(req.session.agentId)?agent:null;
   }
-  const gate=(req,res,next)=>{headers(res); if(!cfg().enabled)return res.sendStatus(404);next();};
+  const gate=(req,res,next)=>{headers(res); if(!cfg(req).enabled)return res.sendStatus(404);next();};
   app.get('/portal',gate,async(req,res)=>{
     try {const agent=await current(req);
-      if(!agent) return res.status(200).send(loginPage(cfg(),req.query.error==='1'));
+      if(!agent) return res.status(200).send(loginPage(cfg(req),req.query.error==='1'));
       if(!tokenOK(req.session.cbiPortalCsrf)){req.session.cbiPortalCsrf=random();await save(req.session);}
-      res.send(dashboard(cfg(),agent,req.session.cbiPortalCsrf));
+      const c=cfg(req);
+      if(c.workspace) {
+        res.set('Content-Security-Policy', `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-src 'self' ${c.transcripts}; frame-ancestors 'none'; base-uri 'none'`);
+        return res.send(workspacePage(c,agent,req.session.cbiPortalCsrf));
+      }
+      res.send(dashboard(c,agent,req.session.cbiPortalCsrf));
     } catch {res.status(503).send('Portal temporarily unavailable');}
   });
   app.get('/portal/google',gate,async(req,res)=>{
-    if(!cfg().google)return res.redirect(303,'/portal?error=1');
-    try {const {flow,url}=beginFlow(cfg()); req.session.cbiGoogleFlow=flow;await save(req.session);res.redirect(303,url);}
+    if(!cfg(req).google)return res.redirect(303,'/portal?error=1');
+    try {const {flow,url}=beginFlow(cfg(req)); req.session.cbiGoogleFlow=flow;await save(req.session);res.redirect(303,url);}
     catch {res.redirect(303,'/portal?error=1');}
   });
   app.get('/portal/google/callback',gate,async(req,res)=>{
     const flow=req.session?.cbiGoogleFlow;
     try {
       if(req.session){delete req.session.cbiGoogleFlow;await save(req.session);}
-      if(!cfg().google||req.query.error)throw Error('Google sign-in declined');
+      if(!cfg(req).google||req.query.error)throw Error('Google sign-in declined');
       checkFlow(flow,req.query.state);
-      const identity=await exchangeGoogle(cfg(),flow,req.query.code);
+      const identity=await exchangeGoogle(cfg(req),flow,req.query.code);
       const agent=await activeAgent(db,identity.email);
       if(!agent)throw Error('No active agency account');
       await regenerate(req);
@@ -140,7 +157,7 @@ function registerCentralPortal(app,db,env=process.env) {
   });
   app.get('/portal/launch/:tool',gate,async(req,res)=>{
     try {
-      const agent=await current(req), c=cfg();
+      const agent=await current(req), c=cfg(req);
       if(!agent)return res.redirect(303,'/portal');
       const tool=req.params.tool;
       if(!c.transcripts||!['transcripts','carrier'].includes(tool))return res.sendStatus(404);
@@ -161,9 +178,9 @@ function registerCentralPortal(app,db,env=process.env) {
       if(err)return res.status(503).send('Could not sign out; try again.');
       res.clearCookie('connect.sid',{path:'/',httpOnly:true,secure:true,sameSite:'none'});
       // The destination app clears its own cookie, then returns to the portal.
-      const c=cfg();
+      const c=cfg(req);
       res.redirect(303,c.transcripts&&env.CBI_CENTRAL_LOGOUT_ENABLED==='true'?c.transcripts+'/portal/logout':'/portal');
     });
   });
 }
-module.exports={config,beginFlow,checkFlow,verifyIdToken,exchangeGoogle,activeAgent,registerCentralPortal,dashboard,loginPage};
+module.exports={config,beginFlow,checkFlow,verifyIdToken,exchangeGoogle,activeAgent,registerCentralPortal,dashboard,loginPage,workspacePage};
