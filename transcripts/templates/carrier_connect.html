@@ -43,12 +43,14 @@
 </main>
 <script>
 (() => {
-const el=id=>document.getElementById(id); let customers=[], policies=[], customer=null, busy=false;
+const el=id=>document.getElementById(id); let customers=[], policies=[], customer=null, onList=[], busy=false;
 const live={{ "true" if live else "false" }};
 const message=s=>el("status").textContent=s;
 const opts=(id,prompt,rows)=>el(id).replaceChildren(new Option(prompt,""),...rows.map(([v,label])=>new Option(label,v)));
 const selected=()=>policies.find(p=>p.key===el("policy").value&&p.carrier===el("carrier").value);
-function sync(){let p=selected(); el("results").querySelectorAll("button").forEach(b=>{b.disabled=busy;b.setAttribute("aria-pressed",String(b.dataset.policy?b.dataset.policy===p?.key&&b.dataset.customer===customer?.id:b.dataset.customer===customer?.id))});el("carrier").disabled=busy||!policies.length;el("policy").disabled=busy||!el("carrier").value;el("state-wrap").hidden=!p?.requiresPolicyState;el("policy-state").disabled=busy||!p?.requiresPolicyState;el("confirm").disabled=busy||!p||(p.requiresPolicyState&&!el("policy-state").value);el("department").disabled=busy;el("query").disabled=busy;el("cc-search").querySelector("button").disabled=busy;el("validate").disabled=busy||!p||!el("confirm").checked||(p.requiresPolicyState&&!el("policy-state").value);if(el("start-call"))el("start-call").disabled=el("validate").disabled||!p.callable;el("summary-customer").textContent=customer?.name||"—";el("summary-carrier").textContent=p?.carrier||el("carrier").value||"—";el("summary-policy").textContent=p?.masked||"—";el("summary-department").textContent=el("department").selectedOptions[0].textContent;el("policy-info").hidden=!p;el("policy-info").textContent=p? p.line+" · "+p.masked+" · "+p.effective+" to "+p.expires+(live&&!p.callable?" · This carrier is not on your carrier list, so it cannot be called yet":""):"";}
+function sync(){let p=selected(); el("results").querySelectorAll("button").forEach(b=>{b.disabled=busy;b.setAttribute("aria-pressed",String(b.dataset.policy?b.dataset.policy===p?.key&&b.dataset.customer===customer?.id:b.dataset.customer===customer?.id))});el("carrier").disabled=busy||!policies.length;el("policy").disabled=busy||!el("carrier").value;el("state-wrap").hidden=!p?.requiresPolicyState;el("policy-state").disabled=busy||!p?.requiresPolicyState;el("confirm").disabled=busy||!p||(p.requiresPolicyState&&!el("policy-state").value);el("department").disabled=busy;el("query").disabled=busy;el("cc-search").querySelector("button").disabled=busy;el("validate").disabled=busy||!p||!el("confirm").checked||(p.requiresPolicyState&&!el("policy-state").value);if(el("start-call"))el("start-call").disabled=el("validate").disabled||!p.callable;el("summary-customer").textContent=customer?.name||"—";el("summary-carrier").textContent=p?.carrier||el("carrier").value||"—";el("summary-policy").textContent=p?.number||"—";el("summary-department").textContent=el("department").selectedOptions[0].textContent;el("policy-info").hidden=!p;el("policy-info").textContent=p? p.line+" · "+p.number+" · "+p.effective+" to "+p.expires+(live&&!p.callable?". "+notListed(p.carrier):""):"";
+{% if is_admin %}if(live&&p&&!p.callable){const a=make("a","","Add "+p.carrier+" to the list");a.href="/admin/carriers?add="+encodeURIComponent(p.carrier);el("policy-info").append(" ",a);}{% endif %}}
+const notListed=c=>c+" is not on your carrier list, so it cannot be called yet. "+(onList.length?"The list has: "+onList.join(", ")+".":"The list is empty.");
 function clearPolicies(){el("policy-state").value="";policies=[];opts("carrier","Select a customer first",[]);opts("policy","Select a carrier first",[]);el("confirm").checked=false;}
 function clear(){customers=[];customer=null;el("results").replaceChildren();clearPolicies();sync();}
 const make=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text)n.textContent=text;return n};
@@ -62,7 +64,7 @@ function show(d){
     for(const p of c.policies||[]){
       const b=make("button","cc-pick");b.type="button";b.dataset.customer=c.id;b.dataset.policy=p.key;
       const top=make("span");top.append(make("b","",p.line));if(live)top.append(make("span",p.callable?"cc-tag":"cc-tag off",p.callable?"Can be called":"Carrier not on your list"));
-      b.append(top,make("small","",[p.carrier,p.masked,"expires "+p.expires].join(" · ")));b.onclick=()=>choose(c,p);row.append(b);
+      b.append(top,make("small","",[p.carrier,p.number,"expires "+p.expires].join(" · ")));b.onclick=()=>choose(c,p);row.append(b);
     }
     for(const o of c.other||[])row.append(make("span","cc-other",o));
     if(c.policies&&!c.policies.length&&!(c.other||[]).length)row.append(make("span","cc-other","No policies on file"));
@@ -75,13 +77,13 @@ function choose(c,p){
   if(busy)return;
   clearPolicies();customer=c;
   if(c.policies){usePolicies(c.policies);if(p){el("carrier").value=p.carrier;listPolicies();el("policy").value=p.key;message("Check the details, then choose a department.");}sync();return;}
-  run(async()=>{message("Checking active policies…");const d=await api({action:"lookup",customerId:c.id});usePolicies(d.policies||[]);});
+  run(async()=>{message("Checking active policies…");const d=await api({action:"lookup",customerId:c.id});onList=d.onList||[];usePolicies(d.policies||[]);});
 }
-function listPolicies(){opts("policy","Choose policy",policies.filter(p=>p.carrier===el("carrier").value).map(p=>[p.key,p.line+" · "+p.masked+" · Expires "+p.expires]));}
+function listPolicies(){opts("policy","Choose policy",policies.filter(p=>p.carrier===el("carrier").value).map(p=>[p.key,p.line+" · "+p.number+" · Expires "+p.expires]));}
 async function api(payload){const r=await fetch("/api/carrier-connect/dashboard",{method:"POST",credentials:"same-origin",redirect:"error",cache:"no-store",headers:{"Content-Type":"application/json","X-CBI-Carrier-Request":"1"},body:JSON.stringify(payload),signal:AbortSignal.timeout(60000)});let d;try{d=await r.json()}catch{throw Error("Unable to read response.")}if(!r.ok||d.ok!==true)throw Error(typeof d.detail==="string"?d.detail:"Request failed.");return d;}
 async function run(fn){if(busy)return;busy=true;sync();try{await fn()}catch(e){message(e.message||"Request unavailable")}finally{busy=false;sync()}}
 el("query").oninput=()=>{clear();message("Search for a customer.")};
-el("cc-search").onsubmit=e=>{e.preventDefault();run(async()=>{clear();message("Searching…");let d=await api({action:"search",query:el("query").value.trim()});customers=d.customers||[];if(customers.length)show(d);message(customers.length?"Choose the policy to call about.":"Nothing found. Try another spelling, a phone number, an email or a policy number.");})};
+el("cc-search").onsubmit=e=>{e.preventDefault();run(async()=>{clear();message("Searching…");let d=await api({action:"search",query:el("query").value.trim()});customers=d.customers||[];onList=d.onList||[];if(customers.length)show(d);message(customers.length?"Choose the policy to call about.":"Nothing found. Try another spelling, a phone number, an email or a policy number.");})};
 el("carrier").onchange=()=>{el("policy-state").value="";listPolicies();el("confirm").checked=false;sync();};
 el("policy").onchange=()=>{el("policy-state").value="";el("confirm").checked=false;sync()};el("department").onchange=el("policy-state").onchange=()=>{el("confirm").checked=false;sync()};el("confirm").onchange=sync;
 el("validate").onclick=()=>run(async()=>{const p=selected();if(!p||!el("confirm").checked)return;message("Validating…");const d=await api({action:"validate",customerId:customer.id,policyKey:p.key,department:el("department").value,policyState:p.requiresPolicyState?el("policy-state").value:"",confirmed:true});el("confirm").checked=false;if(d.dryRun!==true)throw Error("Unexpected response. Contact your administrator.");message(d.waSuffixRemoved?"Validation passed. Washington suffix removed for IVR only. No call was placed.":"Validation passed. No call was placed.");});

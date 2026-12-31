@@ -58,14 +58,14 @@ class RuleTest(unittest.TestCase):
             portal.dispatch(portal.CarrierRequest(action="validate",customerId="42",policyKey="policy:1",department="policy_service",confirmed=True),**kwargs)
         dry=portal.dispatch(portal.CarrierRequest(action="validate",customerId="42",policyKey="policy:1",department="policy_service",confirmed=True,policyState="WA"),**kwargs)
         self.assertTrue(dry["waSuffixRemoved"]);self.assertTrue(dry["dryRun"])
-        self.assertNotIn("00123456",str(dry))
+        self.assertEqual(dry["policy"]["number"],"00123456-2")
         cfg=("x"*32,"+12025550101","agent_synthetic")
         response=Mock(status_code=200); response.json.return_value={"call_id":"call_synthetic12345"}
         post=Mock(return_value=response)
         with patch.object(portal,"_live_config",return_value=cfg),patch.dict(portal._placed,clear=True),patch.dict(sys.modules,{"requests":SimpleNamespace(post=post)}):
             res=portal.dispatch(portal.CarrierRequest(action="start",customerId="42",policyKey="policy:1",department="policy_service",confirmed=True,policyState="WA"),caller="a@x.test",transfer="+12025550102",**kwargs)
             self.assertEqual(post.call_args.kwargs["json"]["retell_llm_dynamic_variables"]["policy_number"],"00123456")
-            self.assertNotIn("00123456",str(res)); self.assertEqual(record["number"],"00123456-2")
+            self.assertEqual(res["policy"]["number"],"00123456-2"); self.assertEqual(record["number"],"00123456-2")
             with self.assertRaises(HTTPException) as err:
                 portal.dispatch(portal.CarrierRequest(action="start",customerId="42",policyKey="policy:1",department="policy_service",confirmed=True,policyState="WA"),caller="a@x.test",transfer="+12025550102",**kwargs)
             self.assertEqual(err.exception.status_code,429);self.assertEqual(post.call_count,1)

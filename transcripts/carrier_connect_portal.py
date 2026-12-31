@@ -34,7 +34,7 @@ def as_date(value):
     except (TypeError, ValueError): return None
 
 def eligible(records, today=None):
-    """Return strictly active, dated policies across every named carrier, with masked numbers only."""
+    """Return strictly active, dated policies across every named carrier."""
     today = today or date.today()
     rows, seen, duplicates = [], set(), set()
     for p in records:
@@ -50,7 +50,7 @@ def eligible(records, today=None):
         if key in seen: duplicates.add(key)
         seen.add(key)
         rows.append({"key":key,"carrier":carrier[:100],"line":str(p.get("type") or "Policy")[:80],
-                     "masked":"••••"+number[-4:],"requiresPolicyState":needs_state(carrier,number,p.get("policy_state")),
+                     "number":number,"requiresPolicyState":needs_state(carrier,number,p.get("policy_state")),
                      "policyState":normalized_state(p.get("policy_state")),"effective":effective.isoformat(),"expires":expires.isoformat()})
     return sorted((p for p in rows if p["key"] not in duplicates), key=lambda p:(p["carrier"].casefold(),p["line"].casefold(),p["key"]))
 
@@ -71,7 +71,7 @@ def not_eligible(records, limit=6):
 
 def _with_callable(rows, lines):
     cfg=_live_config()
-    for r in rows: r["callable"]=bool(cfg) and carrier_key(r["carrier"]) in lines
+    for r in rows: r["callable"]=bool(cfg) and find_line(r["carrier"],lines) is not None
     return rows
 
 def us_number(raw):
@@ -85,6 +85,25 @@ def us_number(raw):
 
 def carrier_key(name):
     return " ".join(str(name or "").split()).casefold()
+
+# Words that do not tell one carrier from another.
+_COMMON={"the","insurance","ins","company","companies","co","corp","corporation","inc","llc","group"}
+
+def _core(name):
+    return tuple(w for w in re.findall(r"[a-z0-9]+",carrier_key(name).replace("'","")) if w not in _COMMON)
+
+def find_line(carrier, lines):
+    """The listed carrier for a policy's carrier. 'Progressive' and 'Progressive
+    Insurance Co.' are the same; 'Progressive Commercial' is not, because it may
+    have its own number. Two possible answers count as none."""
+    exact=lines.get(carrier_key(carrier))
+    if exact: return exact
+    core=_core(carrier)
+    found=[line for name,line in lines.items() if core and _core(name)==core]
+    return found[0] if len(found)==1 else None
+
+def _names(lines):
+    return sorted((str(line.get("name") or key) for key,line in lines.items()),key=str.casefold)[:60]
 
 def clean_notes(raw):
     """Menu tips guide the calling agent, so they must not carry account-sized numbers."""
@@ -135,13 +154,13 @@ def dispatch(payload, *, search, policies, scope, approved, caller="", transfer=
                     shown["other"]=not_eligible(c["policies"])
                 result.append(shown)
                 seen.add(cid)
-        return {"ok":True,"customers":result,"more":more}
+        return {"ok":True,"customers":result,"more":more,"onList":_names(lines)}
     if not allowed_customer(payload.customerId,scope,approved):
         raise HTTPException(403,"Customer not enabled")
     records=list(policies(payload.customerId))
     rows=eligible(records)
     if payload.action=="lookup":
-        return {"ok":True,"policies":_with_callable(rows,lines)}
+        return {"ok":True,"policies":_with_callable(rows,lines),"onList":_names(lines)}
     if not payload.confirmed or payload.department not in DEPARTMENTS or not re.fullmatch(r"policy:[0-9]{1,18}",payload.policyKey):
         raise HTTPException(400,"Confirm an eligible policy and department")
     selected=[r for r in rows if r["key"]==payload.policyKey]
@@ -153,7 +172,7 @@ def dispatch(payload, *, search, policies, scope, approved, caller="", transfer=
         ivr_number, suffix_removed=prepare_policy_number(selected[0]["carrier"],match[0].get("number"),authoritative_state=match[0].get("policy_state"),confirmed_state=payload.policyState)
     except PolicyInputError as exc: raise HTTPException(409,str(exc)) from None
     if payload.action=="start":
-        return _start_call(payload, selected[0], records, caller=caller, transfer=transfer, line=lines.get(carrier_key(selected[0]["carrier"])))
+        return _start_call(payload, selected[0], records, caller=caller, transfer=transfer, line=find_line(selected[0]["carrier"],lines))
     return {"ok":True,"dryRun":True,"policy":selected[0],"department":DEPARTMENTS[payload.department],"ivrPolicyMasked":"••••"+ivr_number[-4:],"waSuffixRemoved":suffix_removed}
 
 # Live calling is OFF by default. Do not add arbitrary browser-supplied numbers:
