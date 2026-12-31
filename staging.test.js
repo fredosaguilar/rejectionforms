@@ -17,3 +17,18 @@ test('startup retries, then gives up',async()=>{
   let n=0;assert.equal(await staging.withRetries(async()=>{if(++n<3)throw Error('down');return 'up'},{attempts:3,delayMs:0}),'up');
   await assert.rejects(staging.withRetries(async()=>{throw Error('down')},{attempts:2,delayMs:0}),/down/);
 });
+
+test('the portal address forwards to the live hub', () => {
+  const go = (hostname, path) => {
+    let to = null, passed = false;
+    staging.toLiveHub({ hostname, path }, { set() {}, redirect: (code, url) => { to = `${code} ${url}`; } }, () => { passed = true; });
+    return passed ? 'passed' : to;
+  };
+  const hub = '303 https://sign.columbiabasininsurance.com';
+  assert.equal(go('portal.columbiabasininsurance.com', '/'), hub + '/');
+  assert.equal(go('portal.columbiabasininsurance.com', '/payments'), hub + '/payments');
+  assert.equal(go('PORTAL.columbiabasininsurance.com', '/portal/launch/carrier'), hub + '/');
+  assert.equal(go('portal.columbiabasininsurance.com', '//evil.example'), hub + '/');
+  assert.equal(go('portal.columbiabasininsurance.com', '/health'), 'passed');
+  assert.equal(go('other.up.railway.app', '/'), 'passed');
+});

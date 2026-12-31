@@ -80,6 +80,21 @@ async function prepareAgents(db, env = process.env) {
   }
 }
 
+/* The portal address belongs to the live hub now. People who open it, or an old
+   bookmark to one of its pages, are sent there. /health still answers, so the
+   deploy can be checked. */
+const LIVE_HUB = 'https://sign.columbiabasininsurance.com';
+const PORTAL_HOST = 'portal.columbiabasininsurance.com';
+const HUB_PAGES = ['/login', '/fee-agreement', '/esign', '/payments', '/transcripts'];
+
+function toLiveHub(req, res, next) {
+  if (String(req.hostname).toLowerCase() !== PORTAL_HOST || req.path === '/health') return next();
+  const page = HUB_PAGES.includes(req.path) ? req.path : '/';
+  res.set('Cache-Control', 'no-store');
+  // 303: a form posted to the old address must not have its contents sent on.
+  res.redirect(303, LIVE_HUB + page);
+}
+
 function guard(isReady) {
   return (req, res, next) => {
     if (!isReady() && req.path !== '/health') return res.status(503).send('Isolated staging is initializing');
@@ -103,4 +118,4 @@ async function withRetries(fn, { attempts = 5, delayMs = 3000 } = {}) {
   }
 }
 
-module.exports = { enabled, assertEnvironment, testAgents, assertTestDatabase, prepareAgents, guard, withRetries };
+module.exports = { enabled, assertEnvironment, testAgents, assertTestDatabase, prepareAgents, guard, toLiveHub, withRetries };

@@ -22,7 +22,7 @@ const PORT = process.env.PORT || 3000;
 
 let stagingReady = false;
 app.use(helmet({ contentSecurityPolicy: false }));
-if (staging.enabled()) app.use(staging.guard(() => stagingReady));
+if (staging.enabled()) app.use(staging.toLiveHub, staging.guard(() => stagingReady));
 
 app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev', {
   skip: req => req.path === '/portal/google/callback',
