@@ -24,7 +24,8 @@ class TestSearch(unittest.TestCase):
         self.assertEqual((one["contact"], one["phone"], one["email"]), ("Pat Smith", "5095550100", "p@x.test"))
         self.assertEqual([(p["key"], p["callable"]) for p in one["policies"]], [("policy:1", True), ("policy:2", False)])
         self.assertEqual(one["other"], ["Auto · Progressive · Cancelled", "Auto · Progressive · Outside its dates", "Auto · No carrier on file"])
-        for private in ("00123456", "secret", "900"): self.assertNotIn(private, str(one))
+        self.assertEqual(one["policies"][0]["number"], "00123456")
+        for private in ("secret", "900"): self.assertNotIn(private, str(one))
 
     def test_policies_not_read_yet_are_left_for_later(self):
         self.assertNotIn("policies", self.search([{"id": "42", "name": "Smith"}])["customers"][0])
@@ -35,6 +36,25 @@ class TestSearch(unittest.TestCase):
 
     def test_pilot_stays_within_its_customers(self):
         self.assertEqual(self.search([{"id": "42", "name": "Smith"}], "pilot")["customers"], [{"id": "9", "name": "Smith Pilot"}])
+
+
+class TestCarrierNames(unittest.TestCase):
+    def line(self, carrier, *names):
+        found = portal.find_line(carrier, {portal.carrier_key(n): {"name": n} for n in names})
+        return found and found["name"]
+
+    def test_same_carrier_written_differently(self):
+        for listed in ("Progressive", "PROGRESSIVE ", "Progressive Insurance", "Progressive Insurance Co.", "The Progressive Group"):
+            self.assertEqual(self.line("Progressive", listed, "Safeco"), listed)
+        self.assertEqual(self.line("Progressive Insurance Company", "Progressive"), "Progressive")
+
+    def test_never_guesses_another_carrier(self):
+        self.assertIsNone(self.line("Progressive", "Progressive Commercial", "Safeco"))
+        self.assertIsNone(self.line("Progressive Commercial", "Progressive"))
+        self.assertIsNone(self.line("Farmers", "Farmers Mutual"))
+        self.assertIsNone(self.line("Insurance Company", "The Insurance Group"))
+        self.assertIsNone(self.line("Acme", "Acme Insurance", "Acme Company"))
+        self.assertEqual(self.line("Acme", "Acme Insurance", "Acme"), "Acme")
 
 
 class TestAgencyZoom(unittest.TestCase):

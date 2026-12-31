@@ -4423,7 +4423,7 @@ def send_note_email(id: str, request: Request, db: Session = Depends(get_db),
 
 def callable_carriers(db: Session) -> dict:
     from carrier_connect_portal import carrier_key
-    return {carrier_key(row.name): {"phone": row.phone, "notes": row.notes}
+    return {carrier_key(row.name): {"name": row.name, "phone": row.phone, "notes": row.notes}
             for row in db.query(models.CarrierLine).all()}
 
 
@@ -4436,7 +4436,8 @@ def carriers_page(request: Request, db: Session = Depends(get_db)):
     carriers = db.query(models.CarrierLine).order_by(func.lower(models.CarrierLine.name)).all()
     return templates.TemplateResponse(request, "carriers.html", {
         "request": request, "carriers": carriers, "known": agency_zoom_carrier_names(),
-        "notice": request.query_params.get("notice")})
+        "notice": request.query_params.get("notice"),
+        "adding": " ".join((request.query_params.get("add") or "").split())[:100]})
 
 
 def _carriers_notice(message: str):
