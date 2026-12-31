@@ -2,6 +2,7 @@ const express  = require('express');
 const bcrypt   = require('bcryptjs');
 const db       = require('../db');
 const { requireAuth, requireAdmin } = require('../middleware/auth');
+const { clearTranscriptsSignIn } = require('../services/transcriptsSignIn');
 const router   = express.Router();
 
 // GET /login
@@ -25,7 +26,10 @@ router.post('/login', async (req, res) => {
     req.session.agentName = agent.name;
     req.session.email     = agent.email;
     req.session.role      = agent.role;
-    res.redirect('/');
+    // Back to the page they were on their way to, if there was one.
+    const next = req.session.returnTo;
+    delete req.session.returnTo;
+    res.redirect(next || '/');
   } catch (err) {
     console.error(err);
     res.redirect('/login?error=server');
@@ -34,14 +38,13 @@ router.post('/login', async (req, res) => {
 
 // POST /logout
 router.post('/logout', (req, res) => {
-  // The transcripts service holds its own sign-in; it clears that and comes back.
-  const transcripts = (process.env.TRANSCRIPTS_BASE_URL || 'https://cbitranscripts.up.railway.app').replace(/\/$/, '');
-  const next = req.session.openedTranscripts ? `${transcripts}/logout` : '/login';
-  req.session.destroy(() => res.redirect(next));
+  clearTranscriptsSignIn(res);
+  req.session.destroy(() => res.redirect('/login'));
 });
 
-// GET /logout — where the transcripts service sends someone who signed out there
+// GET /logout — the menu on the transcripts pages signs out with a link
 router.get('/logout', (req, res) => {
+  clearTranscriptsSignIn(res);
   req.session.destroy(() => res.redirect('/login'));
 });
 

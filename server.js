@@ -12,6 +12,7 @@ const formRoutes     = require('./routes/forms');
 const esign          = require('./routes/esign');
 const payments       = require('./routes/payments');
 const { requireAuth } = require('./middleware/auth');
+const transcripts    = require('./services/transcriptsProxy');
 
 const app  = express();
 const PORT = process.env.PORT || 3000;
@@ -24,10 +25,21 @@ app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
    verify. */
 app.post('/api/pay/webhook', express.raw({ type: '*/*', limit: '1mb' }), payments.webhook);
 
-app.use(express.json({ limit: '20mb' }));
-app.use(express.urlencoded({ extended: true, limit: '20mb' }));
-
 app.set('trust proxy', 1);
+
+/* The platform address keeps working for links already sent out, but agents'
+   pages open on the agency's own address. Off until HUB_URL is set, which must
+   wait until that address points at this service: before then it forwards here,
+   and the two would send people back and forth. */
+const HUB_URL = (process.env.HUB_URL || '').replace(/\/$/, '');
+const AGENT_PAGES = ['/', '/index.html', '/login', '/fee-agreement', '/esign', '/payments', '/transcripts', '/carrier-connect', '/admin/agents'];
+app.use((req, res, next) => {
+  if (!HUB_URL || req.method !== 'GET' || !/\.up\.railway\.app$/i.test(req.hostname || '') || !AGENT_PAGES.includes(req.path)) return next();
+  res.set('Cache-Control', 'no-store');
+  res.redirect(HUB_URL + req.path);
+});
+
+app.use(transcripts.assets);
 
 // Use Postgres session store in production to survive container restarts
 const pgSession = require('connect-pg-simple')(session);
@@ -50,6 +62,11 @@ app.use(session({
     sameSite: 'none',
   },
 }));
+
+app.use(transcripts.pages(requireAuth));
+
+app.use(express.json({ limit: '20mb' }));
+app.use(express.urlencoded({ extended: true, limit: '20mb' }));
 
 app.use('/', authRoutes);
 
@@ -98,11 +115,13 @@ app.post('/api/sso/transcripts/exchange', async (req, res) => {
   }
 });
 
-/* Call Transcripts and Carrier Connect are pages of the transcripts service. It
-   shows the same menu, and needs to know which of this app's addresses to link
-   back to, because the sign-in belongs to the address it was made on. */
+/* Call Transcripts and Carrier Connect are pages of the transcripts service,
+   served through services/transcriptsProxy.js. It shows the same menu, and needs
+   to know which of this app's addresses to link back to, because the sign-in
+   belongs to the address it was made on. */
 const openTranscripts = (destination) => async (req, res) => {
   try {
+    if (destination) delete req.session.transcriptsReturn;
     const code = crypto.randomBytes(32).toString('base64url');
     const hash = crypto.createHash('sha256').update(code).digest('hex');
     await db.query('DELETE FROM portal_sso_codes WHERE expires_at < NOW() OR used_at IS NOT NULL');
@@ -111,9 +130,7 @@ const openTranscripts = (destination) => async (req, res) => {
        VALUES ($1,$2,$3,$4,$5,$6,NOW() + INTERVAL '60 seconds')`,
       [hash, req.session.agentId, req.session.agentName, req.session.email, req.session.role || 'agent',
        `https://${req.hostname}`]);
-    req.session.openedTranscripts = true;
-    const target = (process.env.TRANSCRIPTS_BASE_URL || 'https://cbitranscripts.up.railway.app').replace(/\/$/, '');
-    res.redirect(`${target}/sso?code=${encodeURIComponent(code)}${destination ? `&destination=${destination}` : ''}`);
+    res.redirect(`/sso?code=${encodeURIComponent(code)}${destination ? `&destination=${destination}` : ''}`);
   } catch (e) {
     console.error('transcript SSO start:', e);
     res.status(500).send('Could not open this page. Please try again.');
