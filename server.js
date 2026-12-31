@@ -11,7 +11,7 @@ const authRoutes     = require('./routes/auth');
 const formRoutes     = require('./routes/forms');
 const esign          = require('./routes/esign');
 const payments       = require('./routes/payments');
-const { requireAuth, requireAdmin } = require('./middleware/auth');
+const { requireAuth } = require('./middleware/auth');
 
 const app  = express();
 const PORT = process.env.PORT || 3000;
@@ -120,7 +120,7 @@ const openTranscripts = (destination) => async (req, res) => {
   }
 };
 app.get('/transcripts', requireAuth, openTranscripts(''));
-app.get('/carrier-connect', requireAuth, requireAdmin, openTranscripts('carrier'));
+app.get('/carrier-connect', requireAuth, openTranscripts('carrier'));
 
 // The portal pages are matched before express.static, and static is told not to
 // serve index.html on its own. Otherwise static answers '/' first and the page
