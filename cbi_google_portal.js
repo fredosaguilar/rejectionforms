@@ -104,10 +104,14 @@ function loginPage(cfg,failed=false) {
 function dashboard(cfg,agent,csrf) {
   return page('Dashboard',`<header><strong>Columbia Basin Insurance</strong><form method="post" action="/portal/logout"><input type="hidden" name="csrf" value="${esc(csrf)}"><button type="submit">Sign out</button></form></header><main><small>Agency workspace</small><h1>Welcome, ${esc(agent.name||agent.email)}</h1><p>Open an agency tool using your existing account.</p><section><article class="card"><h2>E&amp;O Forms</h2><p>Manage forms, signed documents and requests.</p><a class="button" href="/">Open E&amp;O Forms</a></article><article class="card"><h2>CBI Transcripts</h2><p>Review calls and complete agency CRM notes.</p>${cfg.transcripts?'<a class="button" href="/portal/launch/transcripts">Open CBI Transcripts</a>':'<span class="disabled">Not configured</span>'}</article><article class="card"><h2>Carrier Connect</h2><p>Navigate carrier IVRs and transfer to your RingCentral line.</p>${cfg.carrier&&cfg.transcripts&&agent.role==='admin'?'<a class="button" href="/portal/launch/carrier">Open Carrier Connect</a>':'<span class="disabled">Restricted pilot · Not enabled</span>'}</article></section>${agent.role==='admin'?'<p><a href="/admin/agents">Manage agency users</a></p>':''}</main>`);
 }
-function workspacePage(cfg,agent,csrf) {
-  const iframe = (title,src) => `<article class="workspace-panel"><h2>${esc(title)}</h2><iframe title="${esc(title)}" src="${esc(src)}" loading="eager" referrerpolicy="no-referrer"></iframe></article>`;
+/* Both tools sign in to the same transcripts app, which creates the user on a
+   first visit. Opened together they can each try to create it and one fails, so
+   Carrier Connect waits for Transcripts, or 15 seconds if that never loads. */
+const CARRIER_LOADER=`(function(){var c=document.querySelector('iframe[data-src]'),t=document.querySelector('iframe[title="CBI Transcripts"]');function go(){if(c.dataset.src){c.src=c.dataset.src;delete c.dataset.src;}}t.addEventListener('load',go,{once:true});setTimeout(go,15000);})();`;
+function workspacePage(cfg,agent,csrf,nonce='') {
+  const iframe = (title,src,attr='src') => `<article class="workspace-panel"><h2>${esc(title)}</h2><iframe title="${esc(title)}" ${attr}="${esc(src)}" loading="eager" referrerpolicy="no-referrer"></iframe></article>`;
   const allowed = cfg.carrier && cfg.transcripts && agent.role === 'admin';
-  return page('Workspace',`<style>.workspace{max-width:none;padding:18px 24px 36px}.workspace h1{font-size:24px;margin:0 0 4px}.workspace small{display:block;margin-bottom:14px}.workspace-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:12px}.workspace-panel{border:1px solid #dedbd5;background:white;border-radius:12px;overflow:hidden}.workspace-panel:first-child{grid-column:1/-1}.workspace-panel h2{padding:12px 16px;margin:0;border-bottom:1px solid #dedbd5;font-size:16px}.workspace-panel iframe{display:block;width:100%;height:78vh;min-height:590px;border:0;background:#fff}.workspace-panel:not(:first-child) iframe{height:84vh}@media(max-width:1100px){.workspace-grid{grid-template-columns:1fr}.workspace-panel:first-child{grid-column:auto}}</style><header><strong>Columbia Basin Insurance</strong><form method="post" action="/portal/logout"><input type="hidden" name="csrf" value="${esc(csrf)}"><button type="submit">Sign out of all tools</button></form></header><main class="workspace"><h1>Agency workspace</h1><small>Signed in as ${esc(agent.name||agent.email)} · Isolated read-only pilot</small><section class="workspace-grid">${iframe('E&O Forms','/')}${iframe('CBI Transcripts','/portal/launch/transcripts')}${allowed?iframe('Carrier Connect','/portal/launch/carrier'):''}</section></main>`);
+  return page('Workspace',`<style>.workspace{max-width:none;padding:18px 24px 36px}.workspace h1{font-size:24px;margin:0 0 4px}.workspace small{display:block;margin-bottom:14px}.workspace-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:12px}.workspace-panel{border:1px solid #dedbd5;background:white;border-radius:12px;overflow:hidden}.workspace-panel:first-child{grid-column:1/-1}.workspace-panel h2{padding:12px 16px;margin:0;border-bottom:1px solid #dedbd5;font-size:16px}.workspace-panel iframe{display:block;width:100%;height:78vh;min-height:590px;border:0;background:#fff}.workspace-panel:not(:first-child) iframe{height:84vh}@media(max-width:1100px){.workspace-grid{grid-template-columns:1fr}.workspace-panel:first-child{grid-column:auto}}</style><header><strong>Columbia Basin Insurance</strong><form method="post" action="/portal/logout"><input type="hidden" name="csrf" value="${esc(csrf)}"><button type="submit">Sign out of all tools</button></form></header><main class="workspace"><h1>Agency workspace</h1><small>Signed in as ${esc(agent.name||agent.email)} · Isolated read-only pilot</small><section class="workspace-grid">${iframe('E&O Forms','/')}${iframe('CBI Transcripts','/portal/launch/transcripts')}${allowed?iframe('Carrier Connect','/portal/launch/carrier','data-src'):''}</section></main>${allowed?`<script nonce="${esc(nonce)}">${CARRIER_LOADER}</script>`:''}`);
 }
 function headers(res) {
   res.set('Cache-Control','no-store'); res.set('Referrer-Policy','no-referrer');
@@ -132,8 +136,9 @@ function registerCentralPortal(app,db,env=process.env) {
       const logoutOrigin = env.CBI_CENTRAL_LOGOUT_ENABLED==='true' && c.transcripts ? ' '+c.transcripts : '';
       res.set('Content-Security-Policy', `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'${logoutOrigin}; frame-ancestors 'none'; base-uri 'none'`);
       if(c.workspace) {
-        res.set('Content-Security-Policy', `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'${logoutOrigin}; frame-src 'self' ${c.transcripts}; frame-ancestors 'none'; base-uri 'none'`);
-        return res.send(workspacePage(c,agent,req.session.cbiPortalCsrf));
+        const nonce=random();
+        res.set('Content-Security-Policy', `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; form-action 'self'${logoutOrigin}; frame-src 'self' ${c.transcripts}; frame-ancestors 'none'; base-uri 'none'`);
+        return res.send(workspacePage(c,agent,req.session.cbiPortalCsrf,nonce));
       }
       res.send(dashboard(c,agent,req.session.cbiPortalCsrf));
     } catch {res.status(503).send('Portal temporarily unavailable');}
@@ -176,7 +181,12 @@ function registerCentralPortal(app,db,env=process.env) {
     }catch{res.status(503).send('Could not open the agency tool; try again.');}
   });
   app.post('/portal/logout',gate,(req,res)=>{
-    if(!tokenOK(req.session?.cbiPortalCsrf)||!tokenOK(req.body?.csrf)||!equal(req.session.cbiPortalCsrf,req.body.csrf))return res.sendStatus(403);
+    // The E&O panel shares this session and has its own sign-out, so the session
+    // may be gone, or replaced by a new one, while this page is still open. With
+    // nobody signed in there is nothing here to protect; carry on and clear the
+    // other tools. Sec-Fetch-Site is set by the browser, not by the page.
+    const tokenMatches=tokenOK(req.session?.cbiPortalCsrf)&&tokenOK(req.body?.csrf)&&equal(req.session.cbiPortalCsrf,req.body.csrf);
+    if(req.session?.agentId&&!tokenMatches&&req.get('sec-fetch-site')!=='same-origin')return res.sendStatus(403);
     req.session.destroy(err=>{
       if(err)return res.status(503).send('Could not sign out; try again.');
       res.clearCookie('connect.sid',{path:'/',httpOnly:true,secure:true,sameSite:'none'});

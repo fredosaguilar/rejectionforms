@@ -1,13 +1,7 @@
 require('dotenv').config();
-// This is only the dedicated synthetic-data test branch. Never point it at production.
-if (process.env.CBI_ISOLATED_TEST !== 'true') throw new Error('Dedicated portal staging requires CBI_ISOLATED_TEST=true');
-if (!process.env.TRANSCRIPTS_BASE_URL || !process.env.CBI_PORTAL_BASE_URL) throw new Error('Explicit isolated application URLs are required');
-if (!process.env.DATABASE_URL || !process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32)
-  throw new Error('Dedicated staging requires its own database and strong session secret');
-for (const key of Object.keys(process.env)) {
-  if (/^(AGENCYZOOM|AGENCY_ZOOM|RINGCENTRAL|RETELL|CBI_CARRIER_RETELL|N8N|SMTP|STRIPE|ANTHROPIC|OPENAI|RESEND|SENDGRID|TWILIO|WEBHOOK)_/.test(key) && process.env[key])
-    throw new Error('External integration configuration is not permitted in isolated portal staging');
-}
+const staging        = require('./staging');
+// Opt-in test mode. Checked first, before anything opens a connection.
+if (staging.enabled()) staging.assertEnvironment();
 
 const express        = require('express');
 const session        = require('express-session');
@@ -28,18 +22,7 @@ const PORT = process.env.PORT || 3000;
 
 let stagingReady = false;
 app.use(helmet({ contentSecurityPolicy: false }));
-app.use((req,res,next) => {
-  if (!stagingReady && req.path !== '/health') return res.status(503).send('Isolated staging is initializing');
-  next();
-});
-app.use((req, res, next) => {
-  const safeWrite = req.method === 'POST' && ['/login','/logout','/portal/logout','/api/sso/transcripts/exchange'].includes(req.path);
-  if (!['GET','HEAD','OPTIONS'].includes(req.method) && !safeWrite) return res.status(403).send('Isolated read-only portal pilot');
-  // A fresh test database has no customer records. Block all non-auth external provider routes, including reads.
-  if (/^\/api\/(az|pay|sign|forms|esign|payments)(\/|$)/.test(req.path) && req.method !== 'GET') return res.sendStatus(403);
-  if (/^\/api\/az(\/|$)/.test(req.path)) return res.status(403).json({error:'Integration disabled in test'});
-  next();
-});
+if (staging.enabled()) app.use(staging.guard(() => stagingReady));
 
 app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev', {
   skip: req => req.path === '/portal/google/callback',
@@ -78,11 +61,15 @@ app.use(session({
 }));
 
 // Central Google portal is disabled unless explicitly enabled. Legacy routes remain intact.
-require('./cbi_google_portal').registerCentralPortal(app, db);
+const centralPortal = require('./cbi_google_portal');
+centralPortal.registerCentralPortal(app, db);
 app.use('/', authRoutes);
 
-app.get('/api/me', (req, res) => {
-  if (!req.session?.agentId) return res.status(401).json({ error: 'not logged in' });
+app.get('/api/me', (req, res, next) => {
+  // The page reads this as JSON whatever Accept header it sent.
+  req.headers.accept = 'application/json';
+  next();
+}, requireAuth, (req, res) => {
   res.json({
     agentId:   req.session.agentId,
     agentName: req.session.agentName,
@@ -132,7 +119,9 @@ app.get('/transcripts', requireAuth, async (req, res) => {
       `INSERT INTO portal_sso_codes (code_hash, agent_id, agent_name, email, role, expires_at)
        VALUES ($1,$2,$3,$4,$5,NOW() + INTERVAL '60 seconds')`,
       [hash, req.session.agentId, req.session.agentName, req.session.email, req.session.role || 'agent']);
-    const target = (process.env.TRANSCRIPTS_BASE_URL || 'https://cbitranscripts.up.railway.app').replace(/\/$/, '');
+    // The workspace page only allows frames from its own transcripts address.
+    const portal = centralPortal.config(process.env, req.hostname);
+    const target = portal.enabled && portal.workspace ? portal.transcripts : (process.env.TRANSCRIPTS_BASE_URL || 'https://cbitranscripts.up.railway.app').replace(/\/$/, '');
     res.redirect(`${target}/sso?code=${encodeURIComponent(code)}`);
   } catch (e) {
     console.error('transcript SSO start:', e);
@@ -365,8 +354,9 @@ app.use((err, req, res, next) => {
 
 app.listen(PORT, async () => {
   console.log(`Columbia Basin Insurance E&O Forms running on port ${PORT}`);
-  try {
+  const migrate = async () => {
     const fs = require('fs');
+    if (staging.enabled()) await staging.assertTestDatabase(db);
     await db.query(fs.readFileSync(path.join(__dirname, 'db', 'schema.sql'), 'utf8'));
     await db.query(`
       ALTER TABLE submissions ADD COLUMN IF NOT EXISTS client_email TEXT;
@@ -414,16 +404,10 @@ app.listen(PORT, async () => {
       );
       CREATE INDEX IF NOT EXISTS idx_portal_sso_expiry ON portal_sso_codes(expires_at);
     `);
-    // Disable any default accounts seeded by the schema before allowing requests.
-    await db.query('UPDATE agents SET active=FALSE');
-    if (process.env.CBI_PORTAL_TEST_AGENT_EMAIL && process.env.CBI_PORTAL_TEST_AGENT_PASSWORD) {
-      const email = process.env.CBI_PORTAL_TEST_AGENT_EMAIL.trim().toLowerCase();
-      const password = process.env.CBI_PORTAL_TEST_AGENT_PASSWORD;
-      if (!/^[^\s@]+@[^\s@]+$/.test(email) || password.length < 20) throw new Error('Invalid test agent config');
-      const hash = await require('bcryptjs').hash(password, 12);
-      await db.query("INSERT INTO agents (name,email,password_hash,role) VALUES ($1,$2,$3,$4) ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash, active=TRUE, role='admin'",
-        ['Portal Test Admin', email, hash, 'admin']);
-    }
+    if (staging.enabled()) await staging.prepareAgents(db);
+  };
+  try {
+    await (staging.enabled() ? staging.withRetries(migrate) : migrate());
     stagingReady = true;
     boot.migrations = 'ok';
     console.log('Schema migration complete');
@@ -433,9 +417,13 @@ app.listen(PORT, async () => {
     boot.migrations = 'failed';
     boot.migrationError = e.message;
     console.error('MIGRATION FAILED — the application expects a schema the database does not have:', e.message);
+    // Staging answers nothing until it is ready, so staying up would be an
+    // outage nobody restarts. Exiting lets the platform try again.
+    if (staging.enabled()) process.exit(1);
   }
 
   // Started after the migration, so the first pass cannot read columns that
   // do not exist yet.
-  console.log('Isolated portal staging: scheduled reminders disabled');
+  if (staging.enabled()) console.log('Isolated portal staging: scheduled reminders disabled');
+  else require('./services/reminders').start();
 });
