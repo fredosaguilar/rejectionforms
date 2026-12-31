@@ -18,6 +18,12 @@ Each service keeps its own database and variables. The hub passes the
 transcripts pages through (`services/transcriptsProxy.js`), so a new page there
 needs adding to the list in that file.
 
+| Hub variable | What it does |
+|---|---|
+| `CBI_GOOGLE_CLIENT_ID`, `CBI_GOOGLE_CLIENT_SECRET` | Turn on **Sign in with Google**. Only active accounts under Manage agents get in. Google must list `https://<address>/portal/google/callback`. |
+| `HUB_URL` | The one address agents use; the others send them there. Set it to `portal.` only once that address points at this service. |
+| `CBI_HUB_KEY` | Same value on both services. The transcripts service then refuses everyone but the hub. |
+
 ---
 
 ## Features

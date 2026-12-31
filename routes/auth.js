@@ -4,6 +4,7 @@ const db       = require('../db');
 const { requireAuth, requireAdmin } = require('../middleware/auth');
 const { clearTranscriptsSignIn } = require('../services/transcriptsSignIn');
 const loginLimit = require('../services/loginLimit');
+const google   = require('../services/googleSignIn');
 const router   = express.Router();
 
 // Compared against when there is no such account, so both answers take as long.
@@ -12,7 +13,7 @@ const NOBODY = bcrypt.hashSync(require('crypto').randomBytes(16).toString('hex')
 // GET /login
 router.get('/login', (req, res) => {
   if (req.session?.agentId) return res.redirect('/');
-  res.send(loginPage(req.query.error));
+  res.send(loginPage(req.query.error, !!google.config(req.hostname)));
 });
 
 // POST /login
@@ -31,18 +32,52 @@ router.post('/login', async (req, res) => {
       return res.redirect('/login?error=invalid');
     }
     loginLimit.succeeded(req.ip, email);
-    // A new session id, so one planted before sign-in is worth nothing after.
-    const next = req.session.returnTo;
-    await new Promise((resolve, reject) => req.session.regenerate((e) => (e ? reject(e) : resolve())));
-    req.session.agentId   = agent.id;
-    req.session.agentName = agent.name;
-    req.session.email     = agent.email;
-    req.session.role      = agent.role;
-    // Back to the page they were on their way to, if there was one.
-    res.redirect(next || '/');
+    res.redirect(await signIn(req, agent));
   } catch (err) {
     console.error(err);
     res.redirect('/login?error=server');
+  }
+});
+
+/* Starts the session for someone who has proved who they are. Returns where to
+   send them: the page they were on their way to, if there was one. */
+async function signIn(req, agent) {
+  const next = req.session.returnTo;
+  // A new session id, so one planted before sign-in is worth nothing after.
+  await new Promise((resolve, reject) => req.session.regenerate((e) => (e ? reject(e) : resolve())));
+  req.session.agentId   = agent.id;
+  req.session.agentName = agent.name;
+  req.session.email     = agent.email;
+  req.session.role      = agent.role;
+  return next || '/';
+}
+
+// GET /login/google — off to Google
+router.get('/login/google', (req, res) => {
+  const cfg = google.config(req.hostname);
+  if (!cfg) return res.redirect('/login');
+  const { flow, url } = google.begin(cfg);
+  req.session.googleFlow = flow;
+  res.set('Cache-Control', 'no-store');
+  // Saved before leaving, or Google could answer first.
+  req.session.save((e) => res.redirect(e ? '/login?error=server' : url));
+});
+
+// GET /portal/google/callback — and back. The path is registered with Google.
+router.get(google.CALLBACK, async (req, res) => {
+  const flow = req.session.googleFlow;
+  delete req.session.googleFlow; // good for one try
+  res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+  const cfg = google.config(req.hostname);
+  if (!cfg) return res.redirect('/login');
+  try {
+    const email = await google.finish(cfg, flow, req.query);
+    const { rows } = await db.query('SELECT * FROM agents WHERE LOWER(email) = $1 AND active = TRUE', [email]);
+    if (rows.length !== 1) return res.redirect('/login?error=noaccount');
+    res.redirect(await signIn(req, rows[0]));
+  } catch (e) {
+    console.error('Google sign-in:', e.message);
+    res.redirect('/login?error=google');
   }
 });
 
@@ -103,8 +138,10 @@ router.post('/admin/agents/:id/reset-password', requireAuth, requireAdmin, async
 
 // ── HTML Templates ────────────────────────────────────────────────────────────
 
-function loginPage(error) {
-  const msg = error === 'invalid' ? 'Invalid email or password.' : error === 'wait' ? 'Too many tries. Wait 15 minutes, then try again.' : error === 'server' ? 'Server error. Try again.' : '';
+function loginPage(error, withGoogle) {
+  const msg = error === 'invalid' ? 'Invalid email or password.' : error === 'wait' ? 'Too many tries. Wait 15 minutes, then try again.' : error === 'server' ? 'Server error. Try again.'
+    : error === 'google' ? 'Google sign-in did not finish. Try again, and choose your agency account.'
+    : error === 'noaccount' ? 'That Google account has no active hub account. Ask an admin to add you.' : '';
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Sign In — Columbia Basin Insurance</title>
 <style>
@@ -119,12 +156,16 @@ input{width:100%;padding:9px 11px;font-size:14px;border:1px solid #d4cfc6;border
 input:focus{border-color:#0f2644}
 button{width:100%;padding:10px;background:#0f2644;color:#fff;border:none;border-radius:8px;font-size:14px;font-weight:500;cursor:pointer;font-family:inherit}
 button:hover{opacity:0.88}
+.google{display:block;padding:10px;border:1px solid #0f2644;border-radius:8px;color:#0f2644;font-size:14px;font-weight:500;text-align:center;text-decoration:none}
+.google:hover{background:#f4f2ee}
+.or{font-size:12px;color:#6b6560;text-align:center;margin:14px 0}
 .err{background:#fef2f2;color:#991b1b;font-size:13px;padding:9px 12px;border-radius:8px;margin-bottom:14px}
 </style></head><body>
 <div class="card">
   <h1>Columbia Basin Insurance</h1>
-  <p>E&O Forms Portal — Agent Sign In</p>
+  <p>Agency Portal — Sign In</p>
   ${msg ? `<div class="err">${msg}</div>` : ''}
+  ${withGoogle ? '<a class="google" href="/login/google">Sign in with Google</a><div class="or">or use your password</div>' : ''}
   <form method="POST" action="/login">
     <label>Email</label>
     <input type="email" name="email" required autofocus placeholder="you@agency.com">
