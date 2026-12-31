@@ -59,6 +59,7 @@ from zoom_agency_utils import (
     resolve_transcript_agency_zoom_match,
     search_agency_zoom_customers,
     attach_agency_zoom_policies,
+    search_agency_zoom_customers_with_policies,
     find_agency_zoom_customers_by_policy_number,
     search_agency_zoom_leads,
 )
@@ -4498,5 +4499,5 @@ if _env_flag("CBI_CARRIER_PORTAL_ENABLED", "false"):
     from zoom_agency_utils import list_agency_zoom_policies
     # Agents use Carrier Connect too, so any signed-in user will do.
     register_portal(app, templates, get_db, get_logged_in_admin,
-                    search_agency_zoom_customers, list_agency_zoom_policies,
+                    search_agency_zoom_customers_with_policies, list_agency_zoom_policies,
                     carrier_transfer_number, callable_carriers)

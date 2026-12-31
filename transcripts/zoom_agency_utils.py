@@ -1346,6 +1346,24 @@ def find_agency_zoom_customers_by_policy_number(query: Any, jwt_token: Optional[
     return kept
 
 
+def search_agency_zoom_customers_with_policies(query: Any) -> list[dict[str, Any]]:
+    """Customers by name, business, phone, email or policy number, as the call
+    page finds them, with policies on the first few. Leads are left out: they
+    have no policy yet."""
+    token = zomm_agency_login()
+    # Copies: these come from the cached directory, and the policies must not stick to it
+    found = [dict(record) for record in search_agency_zoom_customers(query, jwt_token=token)]
+    if not found:
+        # Keeps only the policies whose number matched.
+        return find_agency_zoom_customers_by_policy_number(query, jwt_token=token)
+    found.sort(key=lambda record: (record.get("name") or "").lower())
+    try:
+        attach_agency_zoom_policies(found, jwt_token=token)
+    except Exception:
+        logger.exception("Could not list policies for a customer search")
+    return found
+
+
 # Create an Agency Zoom customer note using the transcript CRM note.
 def create_agency_zoom_customer_note_for_transcript(
     transcript: Any,
