@@ -2,7 +2,7 @@ const crypto = require('crypto');
 const { PDFDocument, StandardFonts, rgb } = require('pdf-lib');
 
 const NAVY = rgb(0.10, 0.29, 0.29);
-const GOLD = rgb(0.78, 0.57, 0.16);
+const LIME = rgb(0.647, 0.91, 0);
 const INK  = rgb(0.10, 0.10, 0.10);
 const GREY = rgb(0.42, 0.40, 0.38);
 
@@ -214,7 +214,7 @@ async function buildSignedPdf({ envelope, recipients, events, fields = [] }) {
     x: 48, y, size: 14, font: bold, color: NAVY,
   });
   y -= 6;
-  sigPage.drawRectangle({ x: 48, y: y - 4, width: 516, height: 1.5, color: GOLD });
+  sigPage.drawRectangle({ x: 48, y: y - 4, width: 516, height: 1.5, color: LIME });
   y -= 26;
 
   sigPage.drawText(`Document: ${envelope.title}`, { x: 48, y, size: 10, font: helv, color: INK });
@@ -286,13 +286,13 @@ async function buildSignedPdf({ envelope, recipients, events, fields = [] }) {
     cert.drawText('CERTIFICATE OF COMPLETION (continued)', {
       x: 48, y: cy, size: 10, font: bold, color: NAVY });
     cy -= 8;
-    cert.drawRectangle({ x: 48, y: cy - 4, width: 516, height: 1, color: GOLD });
+    cert.drawRectangle({ x: 48, y: cy - 4, width: 516, height: 1, color: LIME });
     cy -= 22;
   };
 
   cert.drawText('CERTIFICATE OF COMPLETION', { x: 48, cy, y: cy, size: 14, font: bold, color: NAVY });
   cy -= 6;
-  cert.drawRectangle({ x: 48, y: cy - 4, width: 516, height: 1.5, color: GOLD });
+  cert.drawRectangle({ x: 48, y: cy - 4, width: 516, height: 1.5, color: LIME });
   cy -= 24;
 
   const originalHash = envelope.file_sha256;

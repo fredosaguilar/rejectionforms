@@ -33,7 +33,7 @@ app.set('trust proxy', 1);
    links, Stripe, and the transcripts service. Nobody can sign in there.
    HUB_URL may name portal. only once that address points at this service. */
 const HUB_URL = (process.env.HUB_URL || 'https://sign.columbiabasininsurance.com').replace(/\/$/, '');
-const PLATFORM_OPEN = /^\/(health|logo\.jpg|ui-refresh\.css|(sign|pay|api|vendor)\/.*)$/;
+const PLATFORM_OPEN = /^\/(health|logo\.jpg|cbi-logo\.png|ui-refresh\.css|(sign|pay|api|vendor)\/.*)$/;
 const HUB_HOST = new URL(HUB_URL).hostname;
 const OUR_HOSTS = /(\.up\.railway\.app|^(sign|portal)\.columbiabasininsurance\.com)$/i;
 app.use((req, res, next) => {

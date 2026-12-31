@@ -29,7 +29,7 @@ css.textContent = [
   '#f-pay table.pay-t td{padding:8px;border-bottom:1px solid var(--border);vertical-align:top}',
   '#f-pay .pay-pill{display:inline-block;padding:2px 8px;border-radius:20px;font-size:10.5px;font-weight:500;text-transform:uppercase;letter-spacing:.04em}',
   '#f-pay .pay-draft{background:#eceae4;color:#6b6560}',
-  '#f-pay .pay-sent{background:#f9f0e2;color:#96601a}',
+  '#f-pay .pay-sent{background:#d8f58c;color:#2f4a00}',
   '#f-pay .pay-processing{background:#e8eef5;color:#1a4a7a}',
   '#f-pay .pay-paid{background:#e9f3ec;color:#1a6b45}',
   '#f-pay .pay-refunded,#f-pay .pay-void{background:#fbecea;color:#a32219}',

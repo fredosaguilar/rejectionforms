@@ -8,13 +8,16 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
-:root{--navy:#1a4a4a;--gold:#c8922a;--bg:#f7f5f0;--card:#fff;--border:#e0dcd4;--border2:#d4cfc6;--text:#1a1a1a;--muted:#6b6560;--hint:#9b9690;--radius:8px;--radius-lg:12px}
+:root{--navy:#1a4a4a;--lime:#a5e800;--lime-ink:#4a7300;--bg:#f7f5f0;--card:#fff;--border:#e0dcd4;--border2:#d4cfc6;--text:#1a1a1a;--muted:#6b6560;--hint:#9b9690;--radius:8px;--radius-lg:12px}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:var(--bg);color:var(--text);min-height:100vh}
 .nav{background:var(--navy);padding:0 1.5rem;display:flex;align-items:center;justify-content:space-between;height:60px;position:sticky;top:0;z-index:300}
 .nav-left{display:flex;align-items:center;gap:12px}
-.nav-logo{height:42px;width:auto;object-fit:contain}
+.nav{background:#003a36!important}
+.nav-left{display:flex;align-items:center;gap:12px;text-decoration:none}
+.brand-logo{height:50px;width:auto;display:block}
+.nav-left .nav-brand-sub{color:var(--lime);border-left:1px solid rgba(255,255,255,.2);padding-left:12px;white-space:nowrap}
 .nav-brand{color:#fff;font-size:14px;font-weight:500;line-height:1.2}
-.nav-brand-sub{color:var(--gold);font-size:10px;letter-spacing:.06em;text-transform:uppercase}
+.nav-brand-sub{color:var(--lime);font-size:10px;letter-spacing:.06em;text-transform:uppercase}
 .nav-right{display:flex;align-items:center;gap:14px}
 .nav-link{color:rgba(255,255,255,.75);font-size:13px;text-decoration:none;background:none;border:none;cursor:pointer;font-family:inherit;padding:0}
 .nav-link:hover{color:#fff}
@@ -38,14 +41,14 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 .upload-sub{font-size:13px;color:var(--muted)}
 .upload-sub span{color:var(--navy);font-weight:500;text-decoration:underline;cursor:pointer}
 .file-badge{margin-top:14px;font-size:12px;color:var(--navy);background:#eef3f3;border:1px solid var(--border);padding:6px 14px;border-radius:20px;display:inline-block;font-weight:500}
-.gen-btn{width:100%;padding:15px;background:var(--gold);color:#fff;border:none;border-radius:var(--radius);font-size:15px;font-weight:600;cursor:pointer;font-family:inherit;transition:all .15s;letter-spacing:.02em}
+.gen-btn{width:100%;padding:15px;background:var(--lime);color:#003a36;border:none;border-radius:var(--radius);font-size:15px;font-weight:600;cursor:pointer;font-family:inherit;transition:all .15s;letter-spacing:.02em}
 .gen-btn:hover{opacity:.9}
 .gen-btn:disabled{opacity:.35;cursor:not-allowed}
 .steps{display:flex;gap:6px;margin-top:18px;justify-content:center;align-items:center}
 .step{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--hint)}
 .step-num{width:20px;height:20px;border-radius:50%;background:var(--border);display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:var(--muted);flex-shrink:0}
 .step.done .step-num{background:var(--navy);color:#fff}
-.step.active .step-num{background:var(--gold);color:#fff}
+.step.active .step-num{background:var(--lime);color:#003a36}
 .step.active{color:var(--navy);font-weight:600}
 .step-arr{color:var(--border2);font-size:12px}
 .status{padding:14px 16px;border-radius:var(--radius);font-size:13px;margin-top:16px;display:none;line-height:1.5}
@@ -53,11 +56,10 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 .status.error{background:#fef2f2;color:#dc2626;border:1px solid #fecaca;display:block}
 .status.success{background:#f0fdf4;color:#16a34a;border:1px solid #bbf7d0;display:block}
 .progress{height:5px;background:#e0dcd4;border-radius:3px;margin-top:10px;overflow:hidden;display:none}
-.progress-bar{height:100%;background:linear-gradient(90deg,var(--navy),var(--gold));border-radius:3px;transition:width .4s;width:0%}
+.progress-bar{height:100%;background:linear-gradient(90deg,var(--navy),var(--lime));border-radius:3px;transition:width .4s;width:0%}
 @media(max-width:640px){
   .nav{position:relative;height:auto;display:flex;flex-wrap:wrap;gap:12px;padding:12px 16px}
   .nav-left{width:100%;min-width:0}
-  .nav-logo{height:40px}
   .nav>div:last-child{width:100%;display:flex!important;flex-wrap:wrap;gap:8px!important}
   .nav-tabs{width:100%;display:grid;grid-template-columns:1fr 1fr;margin:0;padding:4px}
   .nav-tab{min-width:0;padding:10px 6px;text-align:center}
@@ -82,8 +84,6 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
     <img src="/cbi-logo.png" alt="Columbia Basin Insurance" class="brand-logo">
     <span class="nav-brand-sub">Agency Hub</span>
   </a>
-  <!-- Client documents still carry the logo they were designed around. -->
-  <img src="/logo.jpg" alt="" class="nav-logo" hidden style="display:none!important">
   <div style="display:flex;align-items:center;gap:16px">
     <div class="nav-tabs">
       <a href="/" class="nav-tab">E&O Forms</a>
@@ -235,7 +235,7 @@ function buildPDF(q,lang){
   const{jsPDF}=window.jspdf;
   const doc=new jsPDF({unit:'pt',format:'letter'});
   const W=doc.internal.pageSize.getWidth(),H=doc.internal.pageSize.getHeight();
-  const navy=[26,74,74],gold=[200,146,42],white=[255,255,255],muted=[107,101,96],light=[247,245,240];
+  const navy=[26,74,74],lime=[165,232,0],limeInk=[74,115,0],white=[255,255,255],muted=[107,101,96],light=[247,245,240];
   const isES=lang==='es';
   const date=new Date().toLocaleDateString('en-US',{year:'numeric',month:'long',day:'numeric'});
   const MARGIN=44,CONTENT=W-MARGIN*2,LINE_H=10;
@@ -259,42 +259,16 @@ function buildPDF(q,lang){
 
   // Logo: smart crop white space, preserve aspect ratio, centered, large
   try{
-    const img=document.querySelector('.nav-logo');
-    const natW=img.naturalWidth,natH=img.naturalHeight;
-    // Draw to canvas and find actual content bounds (crop whitespace)
-    const cv=document.createElement('canvas');cv.width=natW;cv.height=natH;
-    const ctx=cv.getContext('2d');ctx.drawImage(img,0,0);
-    const px=ctx.getImageData(0,0,natW,natH).data;
-    let top=natH,bot=0,left=natW,right=0;
-    for(let row=0;row<natH;row++){for(let col=0;col<natW;col++){
-      const idx=(row*natW+col)*4;
-      const r=px[idx],g=px[idx+1],b=px[idx+2],a=px[idx+3];
-      // Consider non-white, non-transparent pixels as content
-      if(a>30&&!(r>240&&g>240&&b>240)){
-        if(row<top)top=row;if(row>bot)bot=row;
-        if(col<left)left=col;if(col>right)right=col;
-      }
-    }}
-    // Add small padding around actual content
-    const pad=8;
-    top=Math.max(0,top-pad);bot=Math.min(natH-1,bot+pad);
-    left=Math.max(0,left-pad);right=Math.min(natW-1,right+pad);
-    const cw=right-left,ch=bot-top;
-    // Draw cropped version to new canvas
-    const cv2=document.createElement('canvas');cv2.width=cw;cv2.height=ch;
-    cv2.getContext('2d').drawImage(cv,left,top,cw,ch,0,0,cw,ch);
-    const ld=cv2.toDataURL('image/png');
-    // Scale to fit in a generous area
-    const maxLogoW=260,maxLogoH=110;
-    const scale=Math.min(maxLogoW/cw,maxLogoH/ch);
-    const lw=Math.round(cw*scale),lh=Math.round(ch*scale);
-    doc.addImage(ld,'PNG',W/2-lw/2,52,lw,lh);
+    // The cover is dark, so it takes the white-lettered logo from the header.
+    const img=document.querySelector('.brand-logo');
+    const lh=104,lw=lh*img.naturalWidth/img.naturalHeight;
+    doc.addImage(img,'PNG',W/2-lw/2,54,lw,lh);
   }catch(e){}
 
   // Badge — positioned below logo area
   const badgeY=182;
-  doc.setDrawColor(...gold);doc.setLineWidth(1.2);doc.roundedRect(W/2-118,badgeY,236,22,4,4,'S');
-  doc.setFont('helvetica','bold');doc.setFontSize(7.5);doc.setTextColor(...gold);
+  doc.setDrawColor(...lime);doc.setLineWidth(1.2);doc.roundedRect(W/2-118,badgeY,236,22,4,4,'S');
+  doc.setFont('helvetica','bold');doc.setFontSize(7.5);doc.setTextColor(...lime);
   doc.text((isES?'PROPUESTA DE SEGURO COMERCIAL':'COMMERCIAL INSURANCE PROPOSAL'),W/2,badgeY+14,{align:'center'});
 
   // "Proposal for"
@@ -304,7 +278,7 @@ function buildPDF(q,lang){
   // Client name — split and auto-size
   const maxNameSize=30,minNameSize=16;
   let nameSize=maxNameSize;
-  doc.setFont('helvetica','bold');doc.setFontSize(nameSize);doc.setTextColor(...gold);
+  doc.setFont('helvetica','bold');doc.setFontSize(nameSize);doc.setTextColor(...lime);
   let nameLines=doc.splitTextToSize(q.clientName||'—',W-80);
   while(nameLines.length>2&&nameSize>minNameSize){nameSize-=2;doc.setFontSize(nameSize);nameLines=doc.splitTextToSize(q.clientName||'—',W-80);}
   doc.text(nameLines,W/2,252,{align:'center'});
@@ -326,7 +300,7 @@ function buildPDF(q,lang){
   const bw2=(W-80)/4;
   bxs.forEach((b,i)=>{
     const bx2=40+i*bw2;
-    doc.setFont('helvetica','bold');doc.setFontSize(6.5);doc.setTextColor(...gold);
+    doc.setFont('helvetica','bold');doc.setFontSize(6.5);doc.setTextColor(...lime);
     doc.text(b.l,bx2+bw2/2,boxRowY,{align:'center'});
     doc.setFont('helvetica','bold');doc.setFontSize(11);doc.setTextColor(255,255,255);
     doc.text(String(b.v),bx2+bw2/2,boxRowY+15,{align:'center'});
@@ -351,8 +325,8 @@ function buildPDF(q,lang){
     const premW=doc.getTextWidth(premStr);
     const pbw=Math.max(160,premW+40),pbh=82;
     const pbx=W-MARGIN-pbw,pby=H*0.55+16;
-    doc.setFillColor(...gold);doc.roundedRect(pbx,pby,pbw,pbh,8,8,'F');
-    doc.setFont('helvetica','bold');doc.setFontSize(8);doc.setTextColor(255,255,255);
+    doc.setFillColor(...lime);doc.roundedRect(pbx,pby,pbw,pbh,8,8,'F');
+    doc.setFont('helvetica','bold');doc.setFontSize(8);doc.setTextColor(0,58,54);
     doc.text(isES?'PRIMA ANUAL TOTAL':'TOTAL ANNUAL PREMIUM',pbx+pbw/2,pby+16,{align:'center'});
     doc.setFontSize(24);doc.text(premStr,pbx+pbw/2,pby+46,{align:'center'});
     if(q.effectiveDate&&q.expirationDate){
@@ -372,7 +346,7 @@ function buildPDF(q,lang){
     chk(30);
     if(sec){doc.setFont('helvetica','bold');doc.setFontSize(8.5);doc.setTextColor(...muted);doc.text(sec,W-MARGIN,y,{align:'right'});}
     doc.setFillColor(...navy);doc.rect(MARGIN,y,CONTENT,22,'F');
-    doc.setFillColor(...gold);doc.rect(MARGIN,y,3,22,'F');
+    doc.setFillColor(...lime);doc.rect(MARGIN,y,3,22,'F');
     doc.setFont('helvetica','bold');doc.setFontSize(9);doc.setTextColor(...white);
     doc.text(title,MARGIN+10,y+14);y+=28;
   }
@@ -443,7 +417,7 @@ function buildPDF(q,lang){
       const px=MARGIN+8+i*colW;
       doc.setFont('helvetica','bold');doc.setFontSize(7.5);doc.setTextColor(...muted);doc.text(p[0],px,y+15);
       doc.setFont('helvetica','bold');doc.setFontSize(i===premItems.length-1?20:16);
-      doc.setTextColor(...(i===premItems.length-1?gold:navy));doc.text(p[1],px,y+46);
+      doc.setTextColor(...(i===premItems.length-1?limeInk:navy));doc.text(p[1],px,y+46);
     });
     y+=boxH+12;
   }
@@ -496,12 +470,12 @@ function buildPDF(q,lang){
       const rh=Math.max(16,Math.max(ll.length,rl.length)*9+6);
       chk(rh);
       // Left
-      doc.setFillColor(...gold);doc.rect(MARGIN,y+4,5,5,'F');
+      doc.setFillColor(...lime);doc.rect(MARGIN,y+4,5,5,'F');
       doc.setFont('helvetica','normal');doc.setFontSize(7.5);doc.setTextColor(26,26,26);
       doc.text(ll,MARGIN+10,y+9);
       // Right
       if(right){
-        doc.setFillColor(...gold);doc.rect(MARGIN+colW2+12,y+4,5,5,'F');
+        doc.setFillColor(...lime);doc.rect(MARGIN+colW2+12,y+4,5,5,'F');
         doc.text(rl,MARGIN+colW2+22,y+9);
       }
       y+=rh;
@@ -549,7 +523,7 @@ function buildPDF(q,lang){
   const pages=doc.internal.getNumberOfPages();
   for(let i=1;i<=pages;i++){
     doc.setPage(i);
-    doc.setFillColor(...gold);doc.rect(MARGIN,H-22,CONTENT,1,'F');
+    doc.setFillColor(...lime);doc.rect(MARGIN,H-22,CONTENT,1,'F');
     doc.setFont('helvetica','normal');doc.setFontSize(7);doc.setTextColor(...muted);
     doc.text('Columbia Basin Insurance'+(q.quoteNumber?' · '+(isES?'Cotización ':'Quote ')+q.quoteNumber:''),MARGIN,H-10);
     doc.text((isES?'Pág. ':'Page ')+i+(isES?' de ':' of ')+pages,W-MARGIN,H-10,{align:'right'});

@@ -145,8 +145,8 @@ button {
 }
 
 .status.pending {
-    background: rgba(217, 119, 6, 0.16);
-    color: #b45309;
+    background: #d8f58c;
+    color: #2f4a00;
     padding: 5px 12px;
     border-radius: 999px;
     font-weight: 600;
@@ -337,7 +337,7 @@ button {
 .task-scheduled {
     font-size: 0.75rem;
     font-weight: 600;
-    color: #8a5a00;
+    color: #4a7300;
     white-space: nowrap;
 }
 
@@ -371,7 +371,7 @@ button {
 }
 
 .eyebrow {
-    color: #c88912;
+    color: #4a7300;
     display: inline-block;
     font-size: 0.72rem;
     font-weight: 700;
@@ -722,7 +722,7 @@ button {
     padding: 13px;
 }
 
-.summary-row span { color: #c88912; font-size: 0.68rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; }
+.summary-row span { color: #4a7300; font-size: 0.68rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; }
 .summary-row strong { color: #123f42; font-size: 0.85rem; }
 .summary-row em { background: #edf7f2; border-radius: 999px; color: #2b8a66; font-size: 0.7rem; font-style: normal; font-weight: 700; padding: 5px 8px; }
 
@@ -735,8 +735,8 @@ button {
 
 .approval-check {
     align-items: flex-start;
-    background: #fff7e2;
-    border: 1px solid #f0d992;
+    background: #f3fbdc;
+    border: 1px solid #c5e57a;
     border-radius: 10px;
     display: flex;
     font-weight: 500;
@@ -869,7 +869,7 @@ button {
     font-weight: 600;
     padding: 2px 8px;
 }
-.tag-chip.chosen { background: #fff7e2; color: #8a5b00; }
+.tag-chip.chosen { background: #d8f58c; color: #2f4a00; }
 #clientLanguageSelect { font-size: 0.8rem; max-width: 190px; padding: 4px 6px; }
 .language-note { color: #66746f; display: block; font-size: 0.72rem; font-weight: 400; margin-top: 3px; }
 .context-list dt label { color: inherit; font-size: inherit; font-weight: inherit; margin: 0; }

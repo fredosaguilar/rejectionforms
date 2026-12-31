@@ -34,11 +34,11 @@
 .transcript-row.last-opened td:first-child { box-shadow: inset 3px 0 #8cc400; }
 .az-linked, .az-unlinked { font-weight: 600; }
 .call-time { white-space: nowrap; }
-.on-behalf { color: #8a5b00 !important; font-weight: 600; }
+.on-behalf { color: #4a7300 !important; font-weight: 600; }
 .assign-select { width: 100%; max-width: 190px; min-height: 36px; margin: 0; padding: 5px 8px; font-size: 13px; cursor: pointer; }
 .row-checkbox, #selectAll { width: 17px; height: 17px; margin: 0; cursor: pointer; }
 .status { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; text-transform: none; letter-spacing: 0; }
-.status.pending { background: #fdf0d5; color: #8a5300; }
+.status.pending { background: #d8f58c; color: #2f4a00; }
 .status.approved { background: #e2f3ea; color: #17694a; text-transform: capitalize; }
 
 .open-call { display: inline-block; padding: 8px 14px; border-radius: 8px; background: var(--accent); color: #fff; font-size: 13px; font-weight: 600; text-decoration: none; }

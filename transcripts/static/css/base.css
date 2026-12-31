@@ -8,7 +8,8 @@
     --border: #dfe5e1;
     --accent: #123f42;
     --accent-hover: #0b3033;
-    --accent-2: #d8a339;
+    --accent-2: #a5e800;
+    --accent-2-ink: #4a7300;
     --success: #2b8a66;
     --success-soft: #eaf6f1;
     --warning: #c88912;
@@ -386,7 +387,7 @@ tbody tr:nth-child(even):hover { background: #f2f6fb; }
 }
 
 .stat-card.teal .stat-value { color: var(--accent); }
-.stat-card.gold .stat-value  { color: var(--accent-2); }
+.stat-card.lime .stat-value  { color: var(--accent-2-ink); }
 .stat-card.red .stat-value   { color: var(--danger); }
 
 /* ── Search bar ──────────────────────────────── */

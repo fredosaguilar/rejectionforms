@@ -32,7 +32,7 @@ function generatePDF(submission) {
     const label   = FORM_LABELS[submission.form_type] || submission.form_type;
     const date    = new Date(submission.submitted_at).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
     const navy    = '#0f2644';
-    const gold    = '#c8922a';
+    const lime    = '#a5e800';
     const muted   = '#6b6560';
     const W       = doc.page.width - 100;
 

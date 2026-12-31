@@ -9,13 +9,13 @@
 <script src="/money.js"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
-:root{--navy:#1a4a4a;--gold:#c8922a;--bg:#f7f5f0;--card:#fff;--border:#e0dcd4;--border2:#d4cfc6;--text:#1a1a1a;--muted:#6b6560;--hint:#9b9690;--radius:8px;--radius-lg:12px}
+:root{--navy:#1a4a4a;--lime:#a5e800;--lime-ink:#4a7300;--bg:#f7f5f0;--card:#fff;--border:#e0dcd4;--border2:#d4cfc6;--text:#1a1a1a;--muted:#6b6560;--hint:#9b9690;--radius:8px;--radius-lg:12px}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:var(--bg);color:var(--text);min-height:100vh}
 .nav{background:var(--navy);padding:0 1.5rem;display:flex;align-items:center;justify-content:space-between;height:60px;position:sticky;top:0;z-index:300}
 .nav-left{display:flex;align-items:center;gap:12px}
 .nav-logo{height:42px;width:auto;object-fit:contain}
 .nav-brand{color:#fff;font-size:14px;font-weight:500;line-height:1.2}
-.nav-brand-sub{color:var(--gold);font-size:10px;letter-spacing:.06em;text-transform:uppercase}
+.nav-brand-sub{color:var(--lime);font-size:10px;letter-spacing:.06em;text-transform:uppercase}
 .nav-right{display:flex;align-items:center;gap:1rem}
 .nav-agent{color:#94a3b8;font-size:12px}
 .nav-link{color:#94a3b8;font-size:12px;text-decoration:none;padding:4px 8px;border-radius:6px;border:1px solid rgba(255,255,255,.2);background:none;cursor:pointer;font-family:inherit}
@@ -36,7 +36,7 @@ textarea{resize:vertical;min-height:60px;line-height:1.5}
 .tab{padding:7px 13px;font-size:12px;border:1px solid var(--border2);border-radius:var(--radius);cursor:pointer;background:#fff;color:var(--muted);font-family:inherit;transition:all .12s}
 .tab:hover{background:var(--bg)}
 .tab.active{background:var(--navy);color:#fff;border-color:var(--navy)}
-.tab.active::after{content:'';display:block;height:2px;background:var(--gold);margin-top:-1px}
+.tab.active::after{content:'';display:block;height:2px;background:var(--lime);margin-top:-1px}
 .fc{background:#fff;border:1px solid var(--border);border-radius:var(--radius-lg);overflow:visible;display:none}
 .fc.vis{display:block}
 .fhdr{padding:1rem 1.25rem;border-bottom:1px solid var(--border);display:flex;align-items:flex-start;justify-content:space-between;gap:1rem}
@@ -167,7 +167,7 @@ textarea{resize:vertical;min-height:60px;line-height:1.5}
     <img src="/cbi-logo.png" alt="Columbia Basin Insurance" class="brand-logo">
     <span class="nav-brand-sub">Agency Hub</span>
   </a>
-  <!-- Client documents still carry the logo they were designed around. -->
+  <!-- The dark-lettered logo, for documents on white paper. -->
   <img src="/logo.jpg" alt="" class="nav-logo" hidden style="display:none!important">
   <div class="nav-right">
     <div class="nav-pills" style="display:flex;align-items:center;gap:4px;background:rgba(255,255,255,.1);border-radius:6px;padding:3px;margin-right:8px">
@@ -693,7 +693,7 @@ function downloadAuthPDF(mode){
   const{jsPDF}=window.jspdf;
   const doc=new jsPDF({unit:'pt',format:'letter'});
   const W=doc.internal.pageSize.getWidth(),H=doc.internal.pageSize.getHeight();
-  const navy=[26,74,74],gold=[200,146,42],muted=[107,101,96],white=[255,255,255];
+  const navy=[26,74,74],lime=[165,232,0],limeInk=[74,115,0],muted=[107,101,96],white=[255,255,255];
   const M=50,CW=W-M*2,FOOT=55;
   let y=M;
 
@@ -725,14 +725,14 @@ function downloadAuthPDF(mode){
   doc.setFont('helvetica','normal');doc.setFontSize(8);doc.setTextColor(...muted);
   doc.text('FORMULARIO DE AUTORIZACION DE TERCEROS Y RECONOCIMIENTO DE E&O',M+88,y+28);
   y+=54;
-  doc.setFillColor(...gold);doc.rect(M,y,CW,1.5,'F');
+  doc.setFillColor(...lime);doc.rect(M,y,CW,1.5,'F');
   y+=14;
 
   // Section header — always checks page first, then draws, then adds safe gap below
   function sh(num,title){
     chk(60); // ensure room for header + at least one line of content
     doc.setFillColor(...navy);doc.rect(M,y,CW,20,'F');
-    doc.setFillColor(...gold);doc.rect(M,y,3,20,'F');
+    doc.setFillColor(...lime);doc.rect(M,y,3,20,'F');
     doc.setFont('helvetica','bold');doc.setFontSize(8.5);doc.setTextColor(...white);
     doc.text(num+'. '+title,M+8,y+13);
     y+=28; // 20pt bar + 8pt gap below before any content
@@ -897,7 +897,7 @@ function downloadAuthPDF(mode){
   const pages=doc.internal.getNumberOfPages();
   for(let i=1;i<=pages;i++){
     doc.setPage(i);
-    doc.setFillColor(...gold);doc.rect(M,H-22,CW,1,'F');
+    doc.setFillColor(...lime);doc.rect(M,H-22,CW,1,'F');
     doc.setFont('helvetica','normal');doc.setFontSize(7);doc.setTextColor(...muted);
     doc.text('Columbia Basin Insurance | Quincy Alliance Insurance LLC DBA Columbia Basin Insurance',M,H-10);
     doc.text('Page '+i+' of '+pages,W-M,H-10,{align:'right'});
@@ -957,7 +957,7 @@ async function submitForm(formType,prefix,mode){
     const doc=new jsPDF({unit:'pt',format:'letter'});
     const W=doc.internal.pageSize.getWidth();
     const navy=[26,74,74];
-    const gold=[200,146,42];
+    const lime=[165,232,0],limeInk=[74,115,0];
     const muted=[107,101,96];
     const date=new Date().toLocaleDateString('en-US',{year:'numeric',month:'long',day:'numeric'});
     let y=50;
@@ -974,10 +974,10 @@ async function submitForm(formType,prefix,mode){
       doc.setFont('helvetica','normal');doc.setFontSize(7.5);doc.setTextColor(...muted);
       doc.text(AGENCY.legal,tx,72);
       doc.text(AGENCY.address+'   ·   '+AGENCY.phone,tx,83);
-      doc.setTextColor(...gold);doc.setFontSize(7.5);
+      doc.setTextColor(...limeInk);doc.setFontSize(7.5);
       doc.text(AGENCY.lines,tx,94);
 
-      doc.setFillColor(...gold);doc.rect(40,106,W-80,2.5,'F');
+      doc.setFillColor(...lime);doc.rect(40,106,W-80,2.5,'F');
 
       doc.setFillColor(...navy);doc.rect(40,118,W-80,26,'F');
       doc.setFont('helvetica','bold');doc.setFontSize(12);doc.setTextColor(255,255,255);
@@ -986,7 +986,7 @@ async function submitForm(formType,prefix,mode){
       doc.text(date+'   ·   '+(gv('global-agent-name')||'—'),W-50,135,{align:'right'});
       y=164;
     }
-    /* A section is announced by a gold rule and a line of small caps, not by a
+    /* A section is announced by a green rule and a line of small caps, not by a
        filled bar: the page then has one band of colour (the title) instead of
        one every inch. */
     function secTitle(t){
@@ -994,7 +994,7 @@ async function submitForm(formType,prefix,mode){
       y+=6;
       doc.setFont('helvetica','bold');doc.setFontSize(8.5);doc.setTextColor(...navy);
       doc.text(t.toUpperCase(),40,y+9,{charSpace:0.6});
-      doc.setFillColor(...gold);doc.rect(40,y+14,26,1.6,'F');
+      doc.setFillColor(...lime);doc.rect(40,y+14,26,1.6,'F');
       doc.setDrawColor(228,226,220);doc.setLineWidth(0.5);
       doc.line(72,y+14.8,W-40,y+14.8);
       y+=28;
@@ -1263,7 +1263,7 @@ async function submitForm(formType,prefix,mode){
     const pages=doc.internal.getNumberOfPages();
     for(let i=1;i<=pages;i++){
       doc.setPage(i);
-      doc.setFillColor(...gold);doc.rect(40,752,W-80,1.5,'F');
+      doc.setFillColor(...lime);doc.rect(40,752,W-80,1.5,'F');
       doc.setFont('helvetica','bold');doc.setFontSize(7);doc.setTextColor(...navy);
       doc.text(AGENCY.name,40,766);
       doc.setFont('helvetica','normal');doc.setTextColor(...muted);

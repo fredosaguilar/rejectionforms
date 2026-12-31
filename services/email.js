@@ -158,7 +158,7 @@ function shell(inner, opts = {}) {
   return `<div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;max-width:560px;margin:0 auto;color:#1a1a1a">
   <div style="background:#1a4a4a;padding:18px 22px">
     <div style="color:#fff;font-size:15px;font-weight:500">Columbia Basin Insurance</div>
-    <div style="color:#c8922a;font-size:10px;letter-spacing:.08em;text-transform:uppercase">${esc(eyebrow)}</div>
+    <div style="color:#a5e800;font-size:10px;letter-spacing:.08em;text-transform:uppercase">${esc(eyebrow)}</div>
   </div>
   <div style="padding:24px 22px;background:#fff;border:1px solid #e0dcd4;border-top:none">${inner}</div>
   ${foot ? `<div style="padding:14px 22px;color:#6b6560;font-size:11px;line-height:1.6">${esc(foot)}</div>` : ''}
@@ -202,7 +202,7 @@ function signingRequest({ recipientName, agentName, title, message, url, lang })
     <p style="margin:0 0 14px;font-size:14px;line-height:1.6">
       ${c.sent(esc(agentName || 'Columbia Basin Insurance'), esc(title))}
     </p>
-    ${message ? `<p style="margin:0 0 18px;padding:12px 14px;background:#f7f5f0;border-left:3px solid #c8922a;font-size:13px;line-height:1.6">${esc(message)}</p>` : ''}
+    ${message ? `<p style="margin:0 0 18px;padding:12px 14px;background:#f7f5f0;border-left:3px solid #a5e800;font-size:13px;line-height:1.6">${esc(message)}</p>` : ''}
     <p style="margin:0 0 22px">
       <a href="${esc(url)}" style="display:inline-block;background:#1a4a4a;color:#fff;text-decoration:none;padding:11px 22px;border-radius:6px;font-size:14px">${c.cta}</a>
     </p>
