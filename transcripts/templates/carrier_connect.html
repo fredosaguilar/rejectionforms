@@ -91,7 +91,9 @@ async function api(payload,signal){
 
 // One step is open at a time; finished ones shrink to a line.
 const order=["policy","department","call"];
-function go(next){
+function go(next,from){
+  // from: this step was reached with Back, Forward or a refresh, so it is already in the browser's history.
+  if(!from){keep();history.pushState({cc:next,customer:customer&&{id:customer.id,name:customer.name},policy,department,q:el("query").value},"");}
   step=next;const at=order.indexOf(next);
   for(const s of order)el("step-"+s).hidden=s!==next;
   el("done-policy").hidden=at<1;el("done-department").hidden=at<2;el("again").hidden=true;message("");
@@ -110,6 +112,15 @@ function go(next){
   }
   if(next==="policy")el("query").focus();else el("step-"+next).querySelector("h2").focus();
 }
+// The search text is kept with the first step, so Back shows the same results.
+function keep(){if(step==="policy")history.replaceState({cc:"policy",q:el("query").value},"");}
+function restore(s){
+  customer=s.customer||null;policy=s.policy||null;department=s.department||"";
+  if((s.q||"")!==el("query").value||!el("results").childElementCount){el("query").value=s.q||"";search(true);}
+  go(s.cc==="call"&&policy&&department?"call":s.cc!=="policy"&&policy?"department":"policy",true);
+}
+addEventListener("popstate",e=>{if(!busy)restore(e.state&&e.state.cc?e.state:{cc:"policy"});});
+addEventListener("pagehide",keep);
 function setState(value){
   state=value;
   page.querySelectorAll("[data-state]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.state===value)));
@@ -200,14 +211,15 @@ if(el("validate"))el("validate").onclick=()=>send("validate","Checking…",()=>m
 if(el("start-call"))el("start-call").onclick=()=>send("start","Calling "+policy.carrier+"…",d=>{
   if(d.dryRun!==false||!d.callId)throw Error("Call result unclear. Check Retell Call History before trying again.");
   el("step-call").hidden=true;step="placed";
+  // Returning to this page later starts over; it does not offer the same call again.
+  history.replaceState({cc:"policy",q:el("query").value},"");
   message("Call placed. Keep your phone free: the number ending in "+d.transferMasked.slice(-4)+" rings when "+policy.carrier+" answers.");
   el("again").hidden=false;
 });
 el("done-policy").querySelector("button").onclick=()=>go("policy");
 el("done-department").querySelector("button").onclick=()=>go("department");
-el("again").onclick=()=>{el("query").value="";search(false);customer=policy=null;go("policy");};
-// The browser may bring back typed text.
-if(el("query").value)search(true);
+el("again").onclick=()=>{customer=policy=null;el("query").value="";search(false);go("policy");};
+if(history.state&&history.state.cc)restore(history.state);else if(el("query").value)search(true);
 })();
 </script>
 {% endblock %}

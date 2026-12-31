@@ -341,6 +341,7 @@ function stepBlocker(n){
 
 function goEsStep(n){
   esStep = Math.max(1, Math.min(4, n));
+  if(window.navStep) window.navStep(esStep);
   document.querySelectorAll('#f-esign .es-pane').forEach(function(p){
     p.classList.toggle('active', Number(p.dataset.esPane) === esStep);
   });
@@ -362,6 +363,11 @@ function goEsStep(n){
   var panel = document.getElementById('f-esign');
   if(panel) panel.scrollIntoView({ behavior:'smooth', block:'start' });
 }
+// Back and Forward between the steps. Nothing to go back to once a request is sent.
+window.showEsStep = function(n){
+  if(n !== 3) closePlacer();
+  goEsStep(files.length || docs.length ? n : 1);
+};
 function validRecipients(){
   var complete = [];
   document.querySelectorAll('#es-rcpts .es-rcpt').forEach(function(r){
@@ -468,7 +474,7 @@ function setNav(on){
 }
 if(navBtn){
   navBtn.addEventListener('click', function(e){
-    e.preventDefault(); history.pushState({}, '', '/esign'); ST('esign');
+    e.preventDefault(); ST('esign');
   });
 }
 if(location.pathname === '/esign'){ ST('esign'); }

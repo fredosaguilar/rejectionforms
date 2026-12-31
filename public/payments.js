@@ -956,7 +956,6 @@ function setNav(active){
 if(navBtn){
   navBtn.addEventListener('click', function(e){
     e.preventDefault();
-    history.pushState({}, '', '/payments');
     ST('pay');
   });
 }

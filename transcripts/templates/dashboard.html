@@ -1,189 +1,91 @@
 {% extends "base.html" %}
 
-{% block title %}Transcript Operations Dashboard{% endblock %}
+{% block title %}Overview{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="/static/css/dashboard.css">
+<link rel="stylesheet" href="/static/css/dashboard.css?v={{ build }}">
 {% endblock %}
 
 {% block content %}
-
 {% set issue_count = (sync_status.pending_reprocess|length) + (sync_status.stuck_recordings|length) %}
+{% set not_set_up = seen_extensions|rejectattr("registered")|list %}
 
-<header class="dashboard-hero">
-    <div class="hero-copy">
-        <span class="dashboard-eyebrow">AGENT WORKSPACE</span>
-        <h1>Good morning{% if request.state.portal_name|default('') %}, {{ request.state.portal_name.split(' ')[0] }}{% endif %}</h1>
-        <p>Here’s what needs your attention across call reviews and agent workflows.</p>
-    </div>
-    <div class="hero-actions">
-        <a class="dashboard-button secondary" href="/admin/transcripts">View transcripts</a>
-        <a class="dashboard-button primary" href="/admin/add-user">Add agent</a>
-    </div>
-</header>
+<h1 class="overview-title">Overview</h1>
 
 {% if request.query_params.get("updated") %}
-<div class="notice success">Agent updated successfully.</div>
+<div class="notice success">Agent saved.</div>
 {% endif %}
-
 {% if request.query_params.get("deleted") %}
 <div class="notice success">
     Deleted the agent for extension {{ request.query_params.get("deleted") }}. Calls on that extension
     are no longer assigned or emailed to anyone.
 </div>
 {% endif %}
-
 {% if request.query_params.get("error") %}
 <div class="notice">{{ request.query_params.get("error") }}</div>
 {% endif %}
 
-<section class="attention-card {% if not issue_count %}all-clear{% endif %}" aria-labelledby="attention-title">
-    <div class="attention-summary">
-        <span class="attention-count">{% if issue_count %}{{ issue_count }}{% else %}✓{% endif %}</span>
-        <div>
-            <span class="dashboard-eyebrow">{% if issue_count %}NEEDS ATTENTION{% else %}ALL CLEAR{% endif %}</span>
-            <h2 id="attention-title">{% if issue_count %}Calls need a closer look{% else %}No processing issues right now{% endif %}</h2>
-            <p>{% if issue_count %}{{ sync_status.pending_reprocess|length }} waiting to reprocess · {{ sync_status.stuck_recordings|length }} transcription failure{% if sync_status.stuck_recordings|length != 1 %}s{% endif %}{% else %}RingCentral intake and transcription processing are healthy.{% endif %}</p>
-        </div>
-    </div>
-    <a class="dashboard-button primary" href="/admin/transcripts">{% if issue_count %}Review affected calls{% else %}Open transcripts{% endif %} <span aria-hidden="true">→</span></a>
-</section>
-
-<section class="dashboard-stats" aria-label="Transcript overview">
-    <article class="dashboard-stat">
-        <span class="stat-label">Extensions seen</span>
-        <strong>{{ seen_extensions|length }}</strong>
-        <small>Across synced calls</small>
-    </article>
-    <article class="dashboard-stat">
-        <span class="stat-label">Mapped agents</span>
-        <strong>{{ users_tokens|length }}</strong>
-        <small>Ready for assignment</small>
-    </article>
-    <article class="dashboard-stat">
-        <span class="stat-label">Processing issues</span>
-        <strong>{{ issue_count }}</strong>
-        <small>Reprocess or failed calls</small>
-    </article>
-    <article class="dashboard-stat health-stat {% if issue_count %}attention{% endif %}">
-        <span class="stat-label">Sync health</span>
-        <strong><i></i>{% if issue_count %}Check needed{% else %}Healthy{% endif %}</strong>
-        <small>RingCentral and n8n workflow</small>
-    </article>
-</section>
-
-<div class="dashboard-grid">
-    <section class="dashboard-card sync-card">
-        <div class="card-heading">
-            <div>
-                <h2>Automation health</h2>
-                <p class="card-intro">Live connections powering transcript intake and follow-up.</p>
-            </div>
-            <span class="health-pill"><i></i> Live</span>
-        </div>
-        <div class="health-rows">
-            <div class="health-row healthy">
-                <span><i></i>RingCentral intake</span>
-                <small>{{ sync_status.cursor or "Connected" }}</small>
-            </div>
-            <div class="health-row healthy">
-                <span><i></i>n8n transcription workflow</span>
-                <small>{% if sync_status.newest_call %}Newest call {{ sync_status.newest_call }}{% else %}Ready for new calls{% endif %}</small>
-            </div>
-            <div class="health-row {% if issue_count %}warning{% else %}healthy{% endif %}">
-                <span><i></i>Processing queue</span>
-                <small>{% if issue_count %}{{ issue_count }} item{% if issue_count != 1 %}s{% endif %} need attention{% else %}Ready{% endif %}</small>
-            </div>
-        </div>
-        {% if sync_status.pending_reprocess or sync_status.stuck_recordings %}
-        <details class="health-details">
-            <summary>View affected recordings</summary>
-            {% for item in sync_status.pending_reprocess %}
-            <p><strong>{{ item.recording_id }}</strong> requested {{ item.requested_at }}</p>
-            {% endfor %}
-            {% for item in sync_status.stuck_recordings %}
-            <p><strong>{{ item.recording_id }}</strong> · {{ item.attempts }} attempt(s) · {{ item.last_error or "Unknown error" }}</p>
-            {% endfor %}
-        </details>
-        {% else %}
-        <p class="health-note">No stuck recordings or pending reprocessing.</p>
-        {% endif %}
-    </section>
-
-    <section class="dashboard-card extensions-card">
-        <div class="card-heading">
-            <div>
-                <h2>Agent coverage</h2>
-                <p class="card-intro">RingCentral extensions detected from synced calls.</p>
-            </div>
-            <a href="/admin/add-user">Manage →</a>
-        </div>
-        {% if seen_extensions and seen_extensions|length > 0 %}
-        <div class="coverage-list">
-            {% for extension in seen_extensions[:5] %}
-            <div class="coverage-row">
-                <span class="extension-avatar">{{ (extension.name or extension.number|string)[0]|upper }}</span>
-                <span class="extension-agent"><strong>{{ extension.name or "Unnamed extension" }}</strong><small>Extension {{ extension.number }}</small></span>
-                {% if extension.registered %}
-                <span class="coverage-status">● Active</span>
-                {% else %}
-                <a class="mapping-pill unmapped" href="/admin/add-user?user_id={{ extension.number }}">Map agent</a>
-                {% endif %}
-            </div>
-            {% endfor %}
-        </div>
-        {% else %}
-        <div class="empty dashboard-empty">No extensions recorded yet. They appear after calls arrive from the published n8n workflow.</div>
-        {% endif %}
-    </section>
+<div class="work">
+    <a href="/admin/transcripts?assigned_to=all&amp;status=pending"><strong>{{ to_review }}</strong> {{ "call" if to_review == 1 else "calls" }} to review</a>
+    <a href="/admin/transcripts?assigned_to=unassigned&amp;status=pending"><strong>{{ unassigned }}</strong> of them unassigned</a>
 </div>
+<p class="sync-line">Newest call: {{ sync_status.newest_call | call_time if sync_status.newest_call else "none yet" }}</p>
+
+{% if issue_count %}
+<section class="dashboard-card problems">
+    <h2>{{ issue_count }} {{ "recording needs" if issue_count == 1 else "recordings need" }} attention</h2>
+    <ul>
+        {% for item in sync_status.pending_reprocess %}
+        <li><strong>{{ item.recording_id }}</strong> waiting to be transcribed again, asked {{ item.requested_at | call_time }}</li>
+        {% endfor %}
+        {% for item in sync_status.stuck_recordings %}
+        <li><strong>{{ item.recording_id }}</strong> could not be transcribed after {{ item.attempts }} {{ "try" if item.attempts == 1 else "tries" }}: {{ item.last_error or "unknown error" }}</li>
+        {% endfor %}
+    </ul>
+</section>
+{% endif %}
 
 <section class="dashboard-card agents-card">
-    <div class="card-heading agent-heading">
-        <div>
-            <h2>Agent mappings</h2>
-            <p class="card-intro">Call ownership, review delivery, and AgencyZoom identity in one place.</p>
-        </div>
+    <div class="card-heading">
+        <h2>Agents</h2>
         <div class="agent-actions">
             <button type="button" class="dashboard-button secondary" onclick="sendTestEmail()">Test email</button>
             {% if carrier_connect_enabled|default(false) %}<a class="dashboard-button secondary" href="/admin/import-agents">Fill in from RingCentral</a>{% endif %}
-            <a class="dashboard-button primary" href="/admin/add-user">+ Add agent</a>
+            <a class="dashboard-button primary" href="/admin/add-user">Add agent</a>
         </div>
     </div>
     <div id="testEmailResult" class="test-email-result" aria-live="polite"></div>
 
-    {% if users_tokens and users_tokens|length > 0 %}
-    <div class="agent-list-mobile" aria-label="Agent mappings">
+    {% if users_tokens %}
+    <ul class="agent-list">
         {% for user in users_tokens %}
-        <a href="/admin/edit-user/{{ user.token_id }}" class="mobile-agent-row">
-            <span><strong>{{ user.display_name or user.agency_zoom_employee_name or user.user_id }}</strong><small>{{ user.email or "Email not added" }}</small></span>
-            <span>Ext. {{ user.user_id }} <b aria-hidden="true">›</b></span>
-        </a>
+        <li>
+            <div class="who"><strong>{{ user.display_name or user.agency_zoom_employee_name or user.user_id }}</strong>
+                <small>Ext. {{ user.user_id }}{% if "@" in (user.user_id or "") %} <span class="mapping-error">Not a valid extension</span>{% endif %}</small></div>
+            <div class="facts">
+                <span>{{ user.email or "No email, so calls are not emailed" }}</span>
+                <small>AgencyZoom: {{ user.agency_zoom_employee_name or user.agency_zoom_employee_id or "not linked" }}{% if carrier_connect_enabled|default(false) %} · Carrier calls: {{ user.transfer_number or "no transfer number" }}{% endif %}</small>
+            </div>
+            <div class="actions"><a href="/admin/edit-user/{{ user.token_id }}" class="edit-btn">Edit</a><a href="/admin/delete-user/{{ user.token_id }}" class="delete-link" onclick="return confirm('Are you sure you want to delete this agent?');">Delete</a></div>
+        </li>
         {% endfor %}
-    </div>
-    <div class="table-container agent-table">
-        <table>
-            <thead><tr><th>Agent / extension</th><th>Email</th><th>AgencyZoom user</th><th>Review delivery</th><th>Status</th><th>Actions</th></tr></thead>
-            <tbody>
-                {% for user in users_tokens %}
-                <tr>
-                    <td><strong>{{ user.display_name or user.user_id }}</strong>
-                        {% if user.display_name %}<small>ext. {{ user.user_id }}</small>{% endif %}
-                        {% if "@" in (user.user_id or "") %}<small class="mapping-error">Not a valid extension</small>{% endif %}</td>
-                    <td>{{ user.email or "Not added" }}{% if carrier_connect_enabled|default(false) %}<small>{% if user.transfer_number %}Carrier calls transfer to {{ user.transfer_number }}{% else %}No carrier transfer number{% endif %}</small>{% endif %}</td>
-                    <td>{{ user.agency_zoom_employee_name or user.agency_zoom_employee_id or "Not mapped" }}</td>
-                    <td>{% if user.email %}Email + task{% else %}Task only{% endif %}</td>
-                    <td><span class="coverage-status">● Active</span></td>
-                    <td class="actions"><a href="/admin/edit-user/{{ user.token_id }}" class="edit-btn">Edit</a><a href="/admin/delete-user/{{ user.token_id }}" class="delete-btn" onclick="return confirm('Are you sure you want to delete this agent?');">Delete</a></td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    </div>
+    </ul>
     {% else %}
-    <div class="empty dashboard-empty">No agents have been mapped yet.</div>
+    <p class="sync-line">No agents yet. Add one so calls can be assigned.</p>
+    {% endif %}
+
+    {% if not_set_up %}
+    <details class="not-set-up">
+        <summary>{{ not_set_up|length }} phone {{ "extension has" if not_set_up|length == 1 else "extensions have" }} calls but no agent</summary>
+        <ul>
+            {% for extension in not_set_up %}
+            <li>{{ extension.name or "No name" }}, ext. {{ extension.number }} ({{ extension.calls }} {{ "call" if extension.calls == 1 else "calls" }}) <a href="/admin/add-user?user_id={{ extension.number }}">Add agent</a></li>
+            {% endfor %}
+        </ul>
+    </details>
     {% endif %}
 </section>
+{% include "keep_place.html" %}
 
 <script>
 async function sendTestEmail() {

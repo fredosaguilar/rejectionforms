@@ -270,3 +270,10 @@ body:not(.signing-page) .nav-agent{color:rgba(255,255,255,.76)!important;backgro
   body:not(.signing-page) :is(.nav-pills a,.nav-link,.nav-agent,.nav-brand){white-space:nowrap}
 }
 @media(min-width:761px) and (max-width:1240px){body:not(.signing-page) .nav-agent{display:none}}
+
+/* Hub logo and header ---------------------------------------------------- */
+body:not(.signing-page) .nav{background:#003a36!important}
+a.nav-left{text-decoration:none}
+.brand-logo{height:50px;width:auto;display:block}
+.nav-left .nav-brand-sub{color:#a5e800!important;border-left:1px solid rgba(255,255,255,.2);padding-left:12px;white-space:nowrap}
+@media(max-width:760px){.brand-logo{height:44px}}

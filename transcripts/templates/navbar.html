@@ -6,13 +6,8 @@
 {% set on_carrier = path in ('/admin/carrier-connect', '/admin/carriers') %}
 <nav class="navbar">
     <a class="nav-left" href="{{ hub }}/" aria-label="Columbia Basin Insurance agency hub">
-        <span class="nav-logo">
-            <img src="/static/email/cbi-logo-reversed.png" alt="Columbia Basin Insurance">
-        </span>
-        <span class="nav-brand-copy">
-            <strong>Columbia Basin Insurance</strong>
-            <small>AGENCY HUB</small>
-        </span>
+        <img src="/static/cbi-logo.png" alt="Columbia Basin Insurance" class="brand-logo">
+        <span class="brand-sub">Agency Hub</span>
     </a>
 
     <button class="nav-menu-toggle" type="button" aria-expanded="false" aria-controls="primaryNavigation" aria-label="Open navigation">
@@ -36,10 +31,10 @@
 {% if not on_carrier %}
 <nav class="subnav" aria-label="Call transcripts">
     {% if is_admin %}<a href="/admin/dashboard" class="{{ 'active' if path == '/admin/dashboard' else '' }}">Overview</a>{% endif %}
-    <a href="/admin/transcripts" class="{{ 'active' if path == '/admin/transcripts' else '' }}">Transcriptions</a>
+    <a href="/admin/transcripts" class="{{ 'active' if path == '/admin/transcripts' else '' }}">Calls</a>
     <a href="/admin/analytics" class="{{ 'active' if path == '/admin/analytics' else '' }}">Analytics</a>
     {% if is_admin %}
-    <a href="/admin/add-user" class="{{ 'active' if path == '/admin/add-user' else '' }}">Add User</a>
+    <a href="/admin/add-user" class="{{ 'active' if path == '/admin/add-user' else '' }}">Add agent</a>
     <a href="/admin/admins" class="{{ 'active' if path == '/admin/admins' else '' }}">Admins</a>
     {% endif %}
 </nav>

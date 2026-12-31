@@ -3,7 +3,7 @@
 {% block title %}Transcripts{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="/static/css/transcripts.css">
+<link rel="stylesheet" href="/static/css/calls.css?v={{ build }}">
 <style>
     /* base.css styles every button as white-on-accent, so these need to win outright */
     .table-container .az-button {
@@ -13,10 +13,6 @@
         white-space: nowrap;
     }
     .table-container .az-button:hover { background: none; transform: none; box-shadow: none; opacity: 0.75; }
-    .client-name-cell { display: flex; flex-direction: column; gap: 2px; }
-    .az-linked { font-weight: 600; }
-    .az-unlinked { opacity: 0.9; }
-    .assign-select { max-width: 100%; }
     .az-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.45); z-index: 900; }
     .az-modal { display: none; position: fixed; z-index: 901; top: 50%; left: 50%; transform: translate(-50%,-50%);
                 width: min(560px, 92vw); max-height: 80vh; overflow: auto; padding: 20px;
@@ -76,153 +72,94 @@
 </div>
 {% endif %}
 
-<section class="transcript-page">
-    <div class="page-header">
-        <div>
-            <h2>Transcriptions</h2>
-            <p class="page-subtitle">Call recordings processed and analyzed by AI.</p>
-        </div>
-        <div class="bulk-actions">
-            <button id="deleteSelectedBtn" class="danger-button" onclick="deleteSelected()" disabled>
-                Delete Selected (<span id="selectedCount">0</span>)
-            </button>
-        </div>
+<section class="call-list">
+    <div class="list-head">
+        <h1>Calls</h1>
+        <button id="deleteSelectedBtn" class="danger-button" onclick="deleteSelected()" hidden>
+            Delete selected (<span id="selectedCount">0</span>)
+        </button>
     </div>
 
-<div class="stats-row">
-    <div class="stat-card">
-        <div class="stat-label">Total</div>
-        <div class="stat-value">{{ total_all }}</div>
-    </div>
-    <div class="stat-card teal">
-        <div class="stat-label">Approved</div>
-        <div class="stat-value">{{ approved_count }}</div>
-    </div>
-    <div class="stat-card gold">
-        <div class="stat-label">Pending</div>
-        <div class="stat-value">{{ pending_count }}</div>
-    </div>
-    <div class="stat-card">
-        <div class="stat-label">Matching filters</div>
-        <div class="stat-value">{{ total_filtered }}</div>
-    </div>
-</div>
-
-<form method="get" action="/admin/transcripts" class="search-bar" style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
-    <input type="text" name="q" id="searchInput" value="{{ filters.q }}"
-           placeholder="Search client, number, recording ID…" style="flex:1; min-width:220px;">
-    <select name="status">
-        <option value="">All statuses</option>
-        <option value="pending" {% if filters.status == 'pending' %}selected{% endif %}>Pending</option>
-        <option value="approved" {% if filters.status == 'approved' %}selected{% endif %}>Approved</option>
-    </select>
-    <select name="assigned_to">
-        {# The default is the agent's own work plus anything unclaimed. Named
-           rather than blank, so it is obvious the list is filtered. #}
-        <option value="">{% if viewer_extension %}My calls and unassigned{% else %}All assignees{% endif %}</option>
-        <option value="all" {% if filters.assigned_to == 'all' %}selected{% endif %}>All assignees</option>
-        <option value="unassigned" {% if filters.assigned_to == 'unassigned' %}selected{% endif %}>Unassigned</option>
-        {% for agent in agents %}
-        <option value="{{ agent.id }}" {% if filters.assigned_to == agent.id %}selected{% endif %}>{{ agent.name }}</option>
-        {% endfor %}
-    </select>
-    <input type="date" name="date_from" value="{{ filters.date_from }}" title="From date">
-    <input type="date" name="date_to" value="{{ filters.date_to }}" title="To date">
-    <button type="submit">Filter</button>
-    <a href="/admin/transcripts">Clear</a>
-</form>
-
-<details style="margin: 0 0 14px;">
-    <summary style="cursor:pointer; font-size:0.88rem; opacity:0.85;">Missing a call?</summary>
-    <form method="post" action="/admin/rescan"
-          style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:10px;">
-        <span style="font-size:0.88rem;">Fetch every call again from</span>
-        <input type="date" name="rescan_from" required>
-        <button type="submit">Rescan</button>
-        <span style="font-size:0.82rem; opacity:0.75;">
-            Calls already saved are skipped, so this only fills in what is missing.
-        </span>
+    <form method="get" action="/admin/transcripts" class="filters" id="filters">
+        <input type="search" name="q" id="searchInput" value="{{ filters.q }}" aria-label="Search calls"
+               placeholder="Search client or phone number">
+        <select name="assigned_to" aria-label="Assigned to">
+            <option value="all">Assigned and unassigned</option>
+            {% if viewer_extension %}<option value="mine" {% if filters.assigned_to == 'mine' %}selected{% endif %}>My calls and unassigned</option>{% endif %}
+            <option value="unassigned" {% if filters.assigned_to == 'unassigned' %}selected{% endif %}>Unassigned only</option>
+            {% for agent in agents %}
+            <option value="{{ agent.id }}" {% if filters.assigned_to == agent.id %}selected{% endif %}>{{ agent.name }}</option>
+            {% endfor %}
+        </select>
+        <span class="dates"><input type="date" name="date_from" value="{{ filters.date_from }}" aria-label="From date"> to
+        <input type="date" name="date_to" value="{{ filters.date_to }}" aria-label="To date"></span>
+        <input type="hidden" name="status" value="{{ filters.status }}">
+        <input type="hidden" name="per_page" value="{{ per_page }}">
+        <button type="submit">Search</button>
+        {% if is_filtered %}<a href="/admin/transcripts?clear=1" class="clear">Clear filters</a>{% endif %}
     </form>
-</details>
 
-{% if transcripts and transcripts|length > 0 %}
+    <nav class="tabs" aria-label="Status">
+        {% for value, name, count in [('', 'All', total_all), ('pending', 'To review', pending_count), ('approved', 'Approved', approved_count)] %}
+        <a href="/admin/transcripts?{{ tab_query_string }}{% if value %}&amp;status={{ value }}{% endif %}"
+           {% if filters.status == value %}class="active" aria-current="page"{% endif %}>{{ name }} <span>{{ count }}</span></a>
+        {% endfor %}
+    </nav>
 
+{% if transcripts %}
 <div class="table-container">
     <table>
         <thead>
             <tr>
-                <th><input type="checkbox" id="selectAll" onchange="toggleAll(this)" title="Select all"></th>
-                <th>#</th>
-                <th>Assigned To</th>
-                <th>Handled By</th>
-                <th>Client Name</th>
-                <th>Client Number</th>
-                <th>Call Time</th>
+                <th class="cell-select"><input type="checkbox" id="selectAll" onchange="toggleAll(this)" aria-label="Select all calls on this page"></th>
+                <th>Client</th>
+                <th>Call time</th>
+                <th>Handled by</th>
+                <th>Assigned to</th>
                 <th>Status</th>
-                <th>View Details</th>
-                <th>Delete</th>
+                <th class="cell-actions"><span class="sr-only">Actions</span></th>
             </tr>
         </thead>
-
         <tbody>
             {% for item in transcripts %}
-            <tr class="transcript-row">
-                <td class="cell-select"><input type="checkbox" class="row-checkbox" value="{{ item.id }}" onchange="updateCount()"></td>
-                <td class="cell-index">{{ row_offset + loop.index }}</td>
+            <tr class="transcript-row" id="row-{{ item.id }}" data-id="{{ item.id }}">
+                <td class="cell-select"><input type="checkbox" class="row-checkbox" value="{{ item.id }}" onchange="updateCount()" aria-label="Select this call"></td>
+                <td class="client-name-cell" id="az-cell-{{ item.id }}" data-client-name="{{ item.client_name or 'Unknown caller' }}">
+                    <span class="{{ 'az-linked' if item.agency_zoom_customer_name else 'az-unlinked' }}">{{ item.agency_zoom_customer_name or item.client_name or "Unknown caller" }}</span>
+                    <small>{{ item.client_number or "No number" }}
+                        <button type="button" class="az-button"
+                                onclick="azOpen('{{ item.id }}', '{{ item.client_number or '' }}')">{{ 'change' if item.agency_zoom_customer_name else 'find in AZ' }}</button></small>
+                    {% if item.on_behalf_of_client %}<small class="on-behalf" title="Call with a carrier or mortgagee on the client's behalf">call with {{ item.other_party or "third party" }}</small>{% endif %}
+                </td>
+                <td class="call-time" data-label="Call time">{{ item.start_time | call_time }}</td>
+                <td data-label="Handled by">
+                    {% if item.extension_number %}{{ item.extension_name or "Ext. " ~ item.extension_number }}{% if item.queue_name %}<small>via {{ item.queue_name }}</small>{% endif %}
+                    {% else %}{{ item.owner_id or "-" }}{% endif %}
+                </td>
                 <td data-label="Assigned to">
-                    <select class="assign-select" data-transcript-id="{{ item.id }}"
+                    <select class="assign-select" data-transcript-id="{{ item.id }}" aria-label="Assigned to"
                             onchange="assignTranscript('{{ item.id }}', this.value)">
-                        <option value="">— unassigned —</option>
+                        <option value="">Unassigned</option>
                         {% for agent in agents %}
                         <option value="{{ agent.id }}" {% if item.assigned_to == agent.id %}selected{% endif %}>{{ agent.name }}</option>
                         {% endfor %}
                     </select>
                 </td>
-                <td data-label="Handled by">
-                    {% if item.extension_number %}
-                    {{ item.extension_name or "Ext." }}<br><small>ext. {{ item.extension_number }}</small>
-                    {% if item.queue_name %}<br><small>via {{ item.queue_name }}</small>{% endif %}
-                    {% else %}
-                    {{ item.owner_id }}
-                    {% endif %}
-                </td>
-                <td class="client-name-cell" data-label="Client" id="az-cell-{{ item.id }}"
-                    data-client-name="{{ item.client_name or '-' }}">
-                    {% if item.agency_zoom_customer_name %}
-                    <span class="az-linked" title="Linked Agency Zoom {{ item.agency_zoom_customer_type or 'customer' }}">
-                        {{ item.agency_zoom_customer_name }}
-                    </span>
-                    <button type="button" class="az-button"
-                            onclick="azOpen('{{ item.id }}', '{{ item.client_number or '' }}')">change</button>
-                    {% else %}
-                    <span class="az-unlinked">{{ item.client_name or "-" }}</span>
-                    <button type="button" class="az-button"
-                            onclick="azOpen('{{ item.id }}', '{{ item.client_number or '' }}')">find in AZ</button>
-                    {% endif %}
-                    {% if item.on_behalf_of_client %}<br><small class="on-behalf" title="Call with a carrier or mortgagee on the client's behalf">call with {{ item.other_party or "third party" }}</small>{% endif %}
-                </td>
-                <td data-label="Number">{{ item.client_number or "-" }}</td>
-                <td class="call-time" data-label="Call time">{{ item.start_time | call_time }}</td>
-
-                <td data-label="Status">
-                    <span class="status {{ item.status.value }}">{{ item.status.value }}</span>
-                </td>
-
+                <td data-label="Status"><span class="status {{ item.status.value }}">{{ 'To review' if item.status.value == 'pending' else item.status.value }}</span></td>
                 <td class="cell-actions">
-                    <a href="/user/transcripts/{{ item.id }}" class="detail-link">View Details</a>
-                    <br>
-                    <button type="button" class="az-button"
-                            onclick="emailPreview('{{ item.id }}')">Preview email</button>
-                    {% if item.file_link or item.recordingID %}
-                    <br>
-                    <a href="/api/transcripts/{{ item.id }}/audio?download=true" class="az-button download-link" download>Download audio</a>
-                    {% endif %}
-                </td>
-
-                <td class="cell-delete">
-                    <form method="post" action="/admin/transcripts/{{ item.id }}/delete" onsubmit="return confirm('Delete this transcript?');">
-                        <button type="submit" class="danger-button danger-button-small">Delete</button>
-                    </form>
+                    <a href="/user/transcripts/{{ item.id }}" class="open-call">Open</a>
+                    <details class="more">
+                        <summary aria-label="More actions" title="More actions">⋯</summary>
+                        <div>
+                            <button type="button" onclick="emailPreview('{{ item.id }}')">Preview email</button>
+                            {% if item.file_link or item.recordingID %}
+                            <a href="/api/transcripts/{{ item.id }}/audio?download=true" download>Download audio</a>
+                            {% endif %}
+                            <form method="post" action="/admin/transcripts/{{ item.id }}/delete" onsubmit="return confirm('Delete this transcript?');">
+                                <button type="submit" class="delete">Delete call</button>
+                            </form>
+                        </div>
+                    </details>
                 </td>
             </tr>
             {% endfor %}
@@ -231,21 +168,28 @@
 </div>
 
 {% if pages > 1 %}
-<div class="pagination" style="display:flex; gap:8px; align-items:center; justify-content:center; margin:16px 0;">
-    {% if page > 1 %}
-    <a href="/admin/transcripts?page={{ page - 1 }}{% if base_query_string %}&{{ base_query_string }}{% endif %}">&larr; Previous</a>
-    {% endif %}
-    <span>Page {{ page }} of {{ pages }} ({{ total_filtered }} records)</span>
-    {% if page < pages %}
-    <a href="/admin/transcripts?page={{ page + 1 }}{% if base_query_string %}&{{ base_query_string }}{% endif %}">Next &rarr;</a>
-    {% endif %}
-</div>
+<nav class="pagination" aria-label="Pages">
+    {% if page > 1 %}<a href="/admin/transcripts?{{ base_query_string }}&amp;page={{ page - 1 }}">&larr; Newer</a>{% endif %}
+    <span>Page {{ page }} of {{ pages }}</span>
+    {% if page < pages %}<a href="/admin/transcripts?{{ base_query_string }}&amp;page={{ page + 1 }}">Older &rarr;</a>{% endif %}
+</nav>
 {% endif %}
 
 {% else %}
-<div class="empty">No transcripts match these filters.</div>
+<div class="empty">No calls match. {% if is_filtered %}<a href="/admin/transcripts?clear=1">Clear filters</a>{% endif %}</div>
 {% endif %}
+
+<details class="missing">
+    <summary>Missing a call?</summary>
+    <form method="post" action="/admin/rescan">
+        <label for="rescanFrom">Fetch every call again from</label>
+        <input type="date" name="rescan_from" id="rescanFrom" required>
+        <button type="submit">Fetch calls</button>
+        <small>Calls already saved are skipped, so this only fills in what is missing.</small>
+    </form>
+</details>
 </section>
+{% include "keep_place.html" %}
 
 <div class="az-overlay" id="azOverlay" onclick="azClose()"></div>
 <div class="az-modal" id="azModal" role="dialog" aria-modal="true" aria-labelledby="azModalTitle">
@@ -315,7 +259,7 @@
     function updateCount() {
         const checked = document.querySelectorAll('.row-checkbox:checked').length;
         document.getElementById('selectedCount').textContent = checked;
-        document.getElementById('deleteSelectedBtn').disabled = checked === 0;
+        document.getElementById('deleteSelectedBtn').hidden = checked === 0;
 
         const total = document.querySelectorAll('.row-checkbox').length;
         document.getElementById('selectAll').checked = checked === total && total > 0;
@@ -359,12 +303,32 @@
         form.submit();
     }
 
-    function filterTable() {
-        const q = document.getElementById('searchInput').value.toLowerCase();
-        document.querySelectorAll('tbody tr').forEach(row => {
-            row.style.display = row.textContent.toLowerCase().includes(q) ? '' : 'none';
+    // A picked filter applies at once; the search box waits for Enter.
+    const filters = document.getElementById('filters');
+    filters.querySelector('select').addEventListener('change', () => filters.requestSubmit());
+    filters.querySelectorAll('input[type=date]').forEach(box => {
+        let was = box.value;
+        // On leaving the box, since a typed date is briefly a wrong one.
+        box.addEventListener('blur', () => { if (box.value !== was) { was = box.value; filters.requestSubmit(); } });
+    });
+
+    // Anywhere on a row that is not a control opens the call.
+    document.querySelectorAll('.transcript-row').forEach(row => {
+        const link = row.querySelector('.open-call');
+        link.addEventListener('click', () => rememberOpened(row.dataset.id));
+        row.addEventListener('click', event => {
+            if (event.target.closest('a, button, input, select, summary, details') || getSelection().toString()) return;
+            link.click();
         });
-    }
+    });
+    document.getElementById('emailPreviewOpen').addEventListener('click', () => rememberOpened(emailPreviewTranscriptId));
+
+    // One menu open at a time, closed by a click elsewhere or a choice made in it.
+    document.addEventListener('click', event => {
+        document.querySelectorAll('.more[open]').forEach(menu => {
+            if (!menu.contains(event.target) || event.target.closest('.more > div')) menu.open = false;
+        });
+    });
 
     async function assignTranscript(id, userId) {
         const formData = new FormData();
@@ -424,7 +388,7 @@
     }
 
     document.addEventListener('keydown', event => {
-        if (event.key === 'Escape') { azClose(); emailClose(); }
+        if (event.key === 'Escape') { azClose(); emailClose(); document.querySelectorAll('.more[open]').forEach(menu => { menu.open = false; }); }
     });
 
     const EMAIL_PATTERN = /^[^@\s]+@[^@\s.]+(\.[^@\s.]+)+$/;
@@ -727,7 +691,7 @@
             button.textContent = 'change';
         } else {
             label.className = 'az-unlinked';
-            label.textContent = cell.dataset.clientName || '-';
+            label.textContent = cell.dataset.clientName || 'Unknown caller';
             button.textContent = 'find in AZ';
         }
     }
@@ -738,7 +702,9 @@
     const AUTO_REFRESH_MS = 60000;
     setInterval(() => {
         if (document.hidden) return;
-        if (document.getElementById('searchInput')?.value) return;
+        const search = document.getElementById('searchInput');
+        if (search.value !== search.defaultValue || filters.contains(document.activeElement)) return;
+        if (document.querySelector('.more[open], .missing[open]') || emailPreviewTranscriptId) return;
         if (document.querySelectorAll('.row-checkbox:checked').length > 0) return;
         if (azCurrentTranscriptId) return;
         location.reload();
