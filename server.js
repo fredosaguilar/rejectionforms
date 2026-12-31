@@ -1,4 +1,14 @@
 require('dotenv').config();
+// This is only the dedicated synthetic-data test branch. Never point it at production.
+if (process.env.CBI_ISOLATED_TEST !== 'true') throw new Error('Dedicated portal staging requires CBI_ISOLATED_TEST=true');
+if (!process.env.TRANSCRIPTS_BASE_URL || !process.env.CBI_PORTAL_BASE_URL) throw new Error('Explicit isolated application URLs are required');
+if (!process.env.DATABASE_URL || !process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32)
+  throw new Error('Dedicated staging requires its own database and strong session secret');
+for (const key of Object.keys(process.env)) {
+  if (/^(AGENCYZOOM|AGENCY_ZOOM|RINGCENTRAL|RETELL|CBI_CARRIER_RETELL|N8N|SMTP|STRIPE|ANTHROPIC|OPENAI|RESEND|SENDGRID|TWILIO|WEBHOOK)_/.test(key) && process.env[key])
+    throw new Error('External integration configuration is not permitted in isolated portal staging');
+}
+
 const express        = require('express');
 const session        = require('express-session');
 const helmet         = require('helmet');
@@ -16,7 +26,21 @@ const { requireAuth } = require('./middleware/auth');
 const app  = express();
 const PORT = process.env.PORT || 3000;
 
+let stagingReady = false;
 app.use(helmet({ contentSecurityPolicy: false }));
+app.use((req,res,next) => {
+  if (!stagingReady && req.path !== '/health') return res.status(503).send('Isolated staging is initializing');
+  next();
+});
+app.use((req, res, next) => {
+  const safeWrite = req.method === 'POST' && ['/login','/logout','/portal/logout','/api/sso/transcripts/exchange'].includes(req.path);
+  if (!['GET','HEAD','OPTIONS'].includes(req.method) && !safeWrite) return res.status(403).send('Isolated read-only portal pilot');
+  // A fresh test database has no customer records. Block all non-auth external provider routes, including reads.
+  if (/^\/api\/(az|pay|sign|forms|esign|payments)(\/|$)/.test(req.path) && req.method !== 'GET') return res.sendStatus(403);
+  if (/^\/api\/az(\/|$)/.test(req.path)) return res.status(403).json({error:'Integration disabled in test'});
+  next();
+});
+
 app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev', {
   skip: req => req.path === '/portal/google/callback',
 }));
@@ -342,6 +366,8 @@ app.use((err, req, res, next) => {
 app.listen(PORT, async () => {
   console.log(`Columbia Basin Insurance E&O Forms running on port ${PORT}`);
   try {
+    const fs = require('fs');
+    await db.query(fs.readFileSync(path.join(__dirname, 'db', 'schema.sql'), 'utf8'));
     await db.query(`
       ALTER TABLE submissions ADD COLUMN IF NOT EXISTS client_email TEXT;
       ALTER TABLE submissions ADD COLUMN IF NOT EXISTS fs_envelope_id TEXT;
@@ -351,7 +377,6 @@ app.listen(PORT, async () => {
       ALTER TABLE submissions DROP COLUMN IF EXISTS az_synced;
       ALTER TABLE submissions DROP COLUMN IF EXISTS az_synced_at;
     `);
-    const fs = require('fs');
     /* The base schema runs here too, and first, because the others build on
        it: esign.sql references agents, and submissions lives here.
        It used not to, which meant a column added to submissions never reached
@@ -376,6 +401,17 @@ app.listen(PORT, async () => {
       );
       CREATE INDEX IF NOT EXISTS idx_portal_sso_expiry ON portal_sso_codes(expires_at);
     `);
+    // Disable any default accounts seeded by the schema before allowing requests.
+    await db.query('UPDATE agents SET active=FALSE');
+    if (process.env.CBI_PORTAL_TEST_AGENT_EMAIL && process.env.CBI_PORTAL_TEST_AGENT_PASSWORD) {
+      const email = process.env.CBI_PORTAL_TEST_AGENT_EMAIL.trim().toLowerCase();
+      const password = process.env.CBI_PORTAL_TEST_AGENT_PASSWORD;
+      if (!/^[^\s@]+@[^\s@]+$/.test(email) || password.length < 20) throw new Error('Invalid test agent config');
+      const hash = await require('bcryptjs').hash(password, 12);
+      await db.query("INSERT INTO agents (name,email,password_hash,role) VALUES ($1,$2,$3,$4) ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash, active=TRUE, role='admin'",
+        ['Portal Test Admin', email, hash, 'admin']);
+    }
+    stagingReady = true;
     boot.migrations = 'ok';
     console.log('Schema migration complete');
   } catch(e) {
@@ -388,5 +424,5 @@ app.listen(PORT, async () => {
 
   // Started after the migration, so the first pass cannot read columns that
   // do not exist yet.
-  require('./services/reminders').start();
+  console.log('Isolated portal staging: scheduled reminders disabled');
 });
