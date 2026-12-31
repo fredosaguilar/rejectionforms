@@ -6,7 +6,8 @@ const { PDFDocument, StandardFonts, rgb } = require('pdf-lib');
 const { groupEvents, channelWords } = require('./esign');
 
 const NAVY = rgb(0.10, 0.29, 0.29);
-const GOLD = rgb(0.78, 0.57, 0.16);
+const LIME = rgb(0.647, 0.91, 0);
+const LIME_INK = rgb(0.29, 0.45, 0); // for words on white
 const INK  = rgb(0.10, 0.10, 0.10);
 const GREY = rgb(0.42, 0.40, 0.38);
 const PAID = rgb(0.10, 0.42, 0.27);
@@ -244,22 +245,22 @@ async function buildReceiptPdf(req, events = []) {
 
   page.drawRectangle({ x: 0, y: 762, width: 612, height: 30, color: NAVY });
   page.drawText(AGENCY_NAME, { x: 48, y: 772, size: 12, font: bold, color: rgb(1, 1, 1) });
-  page.drawText('PAYMENT RECEIPT', { x: 430, y: 773, size: 9, font: bold, color: GOLD });
+  page.drawText('PAYMENT RECEIPT', { x: 430, y: 773, size: 9, font: bold, color: LIME });
 
   y = 716;
   text('RECEIPT', { size: 16, font: bold, color: NAVY });
   y -= 7;
-  page.drawRectangle({ x: 48, y: y - 4, width: 516, height: 1.5, color: GOLD });
+  page.drawRectangle({ x: 48, y: y - 4, width: 516, height: 1.5, color: LIME });
   y -= 26;
 
   const paid = req.status === 'paid';
   page.drawRectangle({
     x: 430, y: y - 9, width: 134, height: 26,
-    color: paid ? rgb(0.91, 0.96, 0.93) : rgb(0.98, 0.95, 0.89),
-    borderColor: paid ? PAID : GOLD, borderWidth: 0.8,
+    color: paid ? rgb(0.91, 0.96, 0.93) : rgb(0.96, 0.99, 0.89),
+    borderColor: paid ? PAID : LIME, borderWidth: 0.8,
   });
   page.drawText(paid ? 'PAID' : String(req.status || '').toUpperCase(), {
-    x: 446, y: y, size: 11, font: bold, color: paid ? PAID : GOLD });
+    x: 446, y: y, size: 11, font: bold, color: paid ? PAID : LIME_INK });
 
   const head = [
     ['Receipt number', req.receipt_no || receiptNumber(req)],
@@ -279,7 +280,7 @@ async function buildReceiptPdf(req, events = []) {
   y -= 14;
   text('WHAT WAS PAID', { size: 9, font: bold, color: NAVY });
   y -= 6;
-  page.drawRectangle({ x: 48, y: y - 4, width: 516, height: 1, color: GOLD });
+  page.drawRectangle({ x: 48, y: y - 4, width: 516, height: 1, color: LIME });
   y -= 20;
 
   const rows = [[req.description || 'Agency broker fee', money(req.fee_cents)]];
@@ -309,14 +310,14 @@ async function buildReceiptPdf(req, events = []) {
   y -= 24;
 
   if (Number(req.refunded_cents) > 0) {
-    text(`Refunded: ${money(req.refunded_cents)}`, { size: 9.5, color: GOLD });
+    text(`Refunded: ${money(req.refunded_cents)}`, { size: 9.5, color: LIME_INK });
     y -= 18;
   }
 
   y -= 6;
   text('RECORD OF THIS PAYMENT', { size: 9, font: bold, color: NAVY });
   y -= 6;
-  page.drawRectangle({ x: 48, y: y - 4, width: 516, height: 1, color: GOLD });
+  page.drawRectangle({ x: 48, y: y - 4, width: 516, height: 1, color: LIME });
   y -= 18;
 
   for (const e of groupEvents(events)) {
@@ -333,7 +334,7 @@ async function buildReceiptPdf(req, events = []) {
     text(`Processor reference: ${req.provider_intent}`, { size: 7.5, color: GREY });
   }
 
-  page.drawRectangle({ x: 48, y: 72, width: 516, height: 0.7, color: GOLD });
+  page.drawRectangle({ x: 48, y: 72, width: 516, height: 0.7, color: LIME });
   const foot = [
     `This is a receipt for ${AGENCY_NAME}'s agency broker fee and any processing fee charged on it.`,
     'It is not a receipt for insurance premium, and it is not evidence that a policy has been bound,',

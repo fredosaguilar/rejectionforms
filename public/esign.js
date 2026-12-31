@@ -30,7 +30,7 @@ css.textContent = [
   '#f-esign table.es-t td{padding:7px 8px;border-bottom:1px solid var(--border);vertical-align:top}',
   '#f-esign .es-pill{display:inline-block;padding:2px 8px;border-radius:20px;font-size:10.5px;font-weight:500;text-transform:uppercase;letter-spacing:.04em}',
   '#f-esign .es-draft{background:#eceae4;color:#6b6560}',
-  '#f-esign .es-sent{background:#f9f0e2;color:#96601a}',
+  '#f-esign .es-sent{background:#d8f58c;color:#2f4a00}',
   '#f-esign .es-completed{background:#e9f3ec;color:#1a6b45}',
   '#f-esign .es-declined,#f-esign .es-voided{background:#fbecea;color:#a32219}',
   '#f-esign .btn-row{display:flex;gap:8px;justify-content:flex-end;padding:1rem 1.25rem;border-top:1px solid var(--border)}',

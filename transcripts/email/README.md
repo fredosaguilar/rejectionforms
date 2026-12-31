@@ -83,9 +83,9 @@ column and the buttons go full width.
 
 Generated from the two source images:
 
-- `cbi-logo.png` — trimmed, transparent background, brand colors intact. For
+- `columbia-basin-dark.png` — dark green lettering, transparent background. For
   light backgrounds.
-- `cbi-logo-reversed.png` — teal wordmark knocked out to white, gold mark kept,
+- `columbia-basin-white.png` — white lettering, green mark,
   transparent background. For the teal header and dark mode.
 - `fred-headshot.png` — 400×400, circular alpha mask baked in, displayed at
   130px. The circle is part of the image rather than a `border-radius`, since
@@ -104,3 +104,6 @@ python3 email/build_preview.py
 
 and reload `email/preview.html`. Keep an eye on total HTML size — Gmail clips
 messages past 102 KB, and the template is currently well under that.
+
+`cbi-logo.png` and `cbi-logo-reversed.png` are the previous logo, kept because
+emails already sent load them.

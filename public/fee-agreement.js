@@ -390,7 +390,7 @@ window.buildFeeAgreementPDF = function(){
   var doc = new jsPDF({unit:'pt', format:'letter'});
   var W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
   var M = 48, CW = W - M*2;
-  var navy=[26,74,74], gold=[200,146,42], muted=[107,101,96], ink=[26,26,26], line=[150,150,150];
+  var navy=[26,74,74], lime=[165,232,0],limeInk=[74,115,0], muted=[107,101,96], ink=[26,26,26], line=[150,150,150];
   var y = M;
 
   function font(style,size,color){ doc.setFont('helvetica',style||'normal'); doc.setFontSize(size||9); var c=color||ink; doc.setTextColor(c[0],c[1],c[2]); }
@@ -406,7 +406,7 @@ window.buildFeeAgreementPDF = function(){
   function newPage(){ if(y > M){ doc.addPage(); y = M; } }
   function title(t){ font('bold',13,navy); doc.text(t, W/2, y, {align:'center'}); y+=18; }
   function subtitle(t){ font('italic',8.5,muted); doc.text(t, W/2, y, {align:'center'}); y+=14; }
-  function heading(n,t){ need(52); y+=6; font('bold',10.5,navy); doc.text(n+'  '+t, M, y); doc.setDrawColor(gold[0],gold[1],gold[2]); doc.setLineWidth(1); doc.line(M,y+3,M+CW,y+3); y+=14; }
+  function heading(n,t){ need(52); y+=6; font('bold',10.5,navy); doc.text(n+'  '+t, M, y); doc.setDrawColor(lime[0],lime[1],lime[2]); doc.setLineWidth(1); doc.line(M,y+3,M+CW,y+3); y+=14; }
   function para(t, size){ font('normal',size||8.5); var ls=doc.splitTextToSize(t, CW); var lh=(size?size*1.28:11); need(ls.length*lh+4); doc.text(ls, M, y); y+=ls.length*lh+4; }
   function paraB(lead, t){ font('bold',8.5); var lw=doc.getTextWidth(lead+' '); font('normal',8.5); var first=doc.splitTextToSize(t, CW-lw); var rest=doc.splitTextToSize(first.slice(1).join(' '), CW); need((rest.length&&rest[0]?rest.length*11:0)+15); font('bold',8.5); doc.text(lead, M, y); font('normal',8.5); doc.text(first[0], M+lw, y); if(rest.length&&rest[0]){ doc.text(rest, M, y+11); y+=rest.length*11; } y+=15; }
   function field(label, value, labelW){ labelW=labelW||150; need(15); font('normal',8.5,muted); doc.text(label, M, y); doc.setDrawColor(line[0],line[1],line[2]); doc.setLineWidth(0.5); doc.line(M+labelW, y+2, M+CW, y+2); if(value){ font('normal',9); doc.text(value, M+labelW+3, y-0.5); } y+=15; }
@@ -458,7 +458,7 @@ window.buildFeeAgreementPDF = function(){
   }
   function footer(){
     var n=doc.internal.getNumberOfPages();
-    for(var i=1;i<=n;i++){ doc.setPage(i); doc.setFillColor(gold[0],gold[1],gold[2]); doc.rect(M,H-30,CW,0.8,'F'); font('normal',7.5,muted); doc.text('Columbia Basin Insurance | Washington Fee Agreement', M, H-18); doc.text('Page '+i+' of '+n, M+CW, H-18, {align:'right'}); }
+    for(var i=1;i<=n;i++){ doc.setPage(i); doc.setFillColor(lime[0],lime[1],lime[2]); doc.rect(M,H-30,CW,0.8,'F'); font('normal',7.5,muted); doc.text('Columbia Basin Insurance | Washington Fee Agreement', M, H-18); doc.text('Page '+i+' of '+n, M+CW, H-18, {align:'right'}); }
   }
 
   /* ---------------- PAGE 1 ---------------- */
