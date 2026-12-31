@@ -32,7 +32,19 @@ test('workspace autoloads all three admin tools and restricts carrier for agents
   const html=workspacePage({...cfg,workspace:true},{role:'admin',name:'<script>'},'csrf');
   assert.match(html,/iframe title="E&amp;O Forms" src="\/"/);
   assert.match(html,/iframe title="CBI Transcripts" src="\/portal\/launch\/transcripts"/);
-  assert.match(html,/iframe title="Carrier Connect" src="\/portal\/launch\/carrier"/);
+  assert.match(html,/iframe title="Carrier Connect" data-src="\/portal\/launch\/carrier"/);
   assert.match(html,/&lt;script&gt;/);
   assert.doesNotMatch(workspacePage(cfg,{role:'agent'},'csrf'),/iframe title="Carrier Connect"/);
+});
+test('sign out works without a session, and still rejects a cross-site request with one',()=>{
+  const posts={},app={get(){},post:(p,...h)=>{posts[p]=h[h.length-1]}};
+  registerCentralPortal(app,{},{...base,TRANSCRIPTS_BASE_URL:'https://tools.example.com',CBI_CENTRAL_LOGOUT_ENABLED:'true'});
+  const run=(session,body={},site='cross-site')=>{let out;
+    posts['/portal/logout']({session:{...session,destroy:cb=>cb()},body,hostname:'portal.example.com',get:()=>site},
+      {sendStatus:s=>{out=s},clearCookie(){},redirect:(s,u)=>{out=u}});return out;};
+  const done='https://tools.example.com/portal/logout',token='a'.repeat(43);
+  assert.equal(run({}),done);
+  assert.equal(run({agentId:1,cbiPortalCsrf:token}),403);
+  assert.equal(run({agentId:1,cbiPortalCsrf:token},{csrf:token}),done);
+  assert.equal(run({agentId:1},{csrf:token},'same-origin'),done);
 });
