@@ -27,16 +27,16 @@ app.post('/api/pay/webhook', express.raw({ type: '*/*', limit: '1mb' }), payment
 
 app.set('trust proxy', 1);
 
-/* The platform address keeps working for links already sent out, but agents'
-   pages open on the agency's own address. Off until HUB_URL is set, which must
-   wait until that address points at this service: before then it forwards here,
-   and the two would send people back and forth. */
-const HUB_URL = (process.env.HUB_URL || '').replace(/\/$/, '');
-const AGENT_PAGES = ['/', '/index.html', '/login', '/fee-agreement', '/esign', '/payments', '/transcripts', '/carrier-connect', '/admin/agents'];
+/* Agents work on the agency's own address. The platform address answers only
+   what was already sent out or set up on it: clients' signing and payment
+   links, Stripe, and the transcripts service. Nobody can sign in there. */
+const HUB_URL = (process.env.HUB_URL || 'https://sign.columbiabasininsurance.com').replace(/\/$/, '');
+const PLATFORM_OPEN = /^\/(health|logo\.jpg|ui-refresh\.css|(sign|pay|api|vendor)\/.*)$/;
 app.use((req, res, next) => {
-  if (!HUB_URL || req.method !== 'GET' || !/\.up\.railway\.app$/i.test(req.hostname || '') || !AGENT_PAGES.includes(req.path)) return next();
+  if (!/\.up\.railway\.app$/i.test(req.hostname || '') || PLATFORM_OPEN.test(req.path)) return next();
   res.set('Cache-Control', 'no-store');
-  res.redirect(HUB_URL + req.path);
+  // 303: a password posted here must not be sent on.
+  res.redirect(303, HUB_URL + (req.method === 'GET' ? req.originalUrl : '/login'));
 });
 
 app.use(transcripts.assets);
@@ -50,16 +50,21 @@ const sessionStore = new pgSession({
   pruneSessionInterval: 60 * 60,
 });
 
+/* This code can be read by anyone, so a secret written here is no secret. With
+   none configured, use a random one: people sign in again after a restart. */
+if (!process.env.SESSION_SECRET) console.warn('SESSION_SECRET is not set; sign-ins will not survive a restart');
+
 app.use(session({
   store:             sessionStore,
-  secret:            process.env.SESSION_SECRET || 'dev-secret-change-me',
+  secret:            process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex'),
   resave:            false,
   saveUninitialized: false,
   cookie: {
     secure:   true,
     httpOnly: true,
     maxAge:   8 * 60 * 60 * 1000,
-    sameSite: 'none',
+    // Not sent when another site posts to this one.
+    sameSite: 'lax',
   },
 }));
 
@@ -159,7 +164,7 @@ app.get(['/', '/index.html', '/fee-agreement', '/esign', '/payments'], requireAu
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
-app.get('/quote', (req, res) => {
+app.get('/quote', requireAuth, (req, res) => {
   res.setHeader('Cache-Control', 'no-cache');
   res.sendFile(path.join(__dirname, 'public', 'quote.html'));
 });
@@ -189,7 +194,7 @@ app.use(express.static(path.join(__dirname, 'public'), {
   setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache'),
 }));
 
-app.post('/api/generate-quote', async (req, res) => {
+app.post('/api/generate-quote', requireAuth, async (req, res) => {
   const { pdf, language } = req.body;
   if (!pdf) return res.status(400).json({ error: 'No PDF provided' });
   try {
@@ -260,7 +265,7 @@ ${pdfText}`;
   }
 });
 
-app.post('/api/autofill', async (req, res) => {
+app.post('/api/autofill', requireAuth, async (req, res) => {
   const { pdf } = req.body;
   if (!pdf) return res.status(400).json({ error: 'No PDF provided' });
   try {

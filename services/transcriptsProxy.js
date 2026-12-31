@@ -37,6 +37,12 @@ function forward(req, res) {
   headers['x-forwarded-host'] = req.hostname;
   headers['x-forwarded-proto'] = 'https';
   if (req.ip) headers['x-forwarded-for'] = req.ip;
+  // How the service knows a request came through here; see transcripts/door.py.
+  headers['x-cbi-via-hub'] = '1';
+  delete headers['x-cbi-workflow-key'];
+  delete headers['x-cbi-hub-key'];
+  const key = (process.env.CBI_HUB_KEY || '').trim();
+  if (key) headers['x-cbi-hub-key'] = key;
   // Each app sees only its own cookies.
   const cookies = String(req.headers.cookie || '').split(';').map((c) => c.trim()).filter((c) => COOKIES.includes(cookieName(c)));
   if (cookies.length) headers.cookie = cookies.join('; '); else delete headers.cookie;

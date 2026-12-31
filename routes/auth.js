@@ -3,7 +3,11 @@ const bcrypt   = require('bcryptjs');
 const db       = require('../db');
 const { requireAuth, requireAdmin } = require('../middleware/auth');
 const { clearTranscriptsSignIn } = require('../services/transcriptsSignIn');
+const loginLimit = require('../services/loginLimit');
 const router   = express.Router();
+
+// Compared against when there is no such account, so both answers take as long.
+const NOBODY = bcrypt.hashSync(require('crypto').randomBytes(16).toString('hex'), 12);
 
 // GET /login
 router.get('/login', (req, res) => {
@@ -13,22 +17,28 @@ router.get('/login', (req, res) => {
 
 // POST /login
 router.post('/login', async (req, res) => {
-  const { email, password } = req.body;
+  const email = String(req.body.email || '').toLowerCase().trim();
+  const password = String(req.body.password || '');
+  if (loginLimit.blocked(req.ip, email)) return res.redirect('/login?error=wait');
   try {
     const { rows } = await db.query(
-      'SELECT * FROM agents WHERE email = $1 AND active = TRUE', [email?.toLowerCase().trim()]
+      'SELECT * FROM agents WHERE email = $1 AND active = TRUE', [email]
     );
     const agent = rows[0];
-    if (!agent) return res.redirect('/login?error=invalid');
-    const ok = await bcrypt.compare(password, agent.password_hash);
-    if (!ok) return res.redirect('/login?error=invalid');
+    const ok = await bcrypt.compare(password, agent ? agent.password_hash : NOBODY);
+    if (!agent || !ok) {
+      loginLimit.failed(req.ip, email);
+      return res.redirect('/login?error=invalid');
+    }
+    loginLimit.succeeded(req.ip, email);
+    // A new session id, so one planted before sign-in is worth nothing after.
+    const next = req.session.returnTo;
+    await new Promise((resolve, reject) => req.session.regenerate((e) => (e ? reject(e) : resolve())));
     req.session.agentId   = agent.id;
     req.session.agentName = agent.name;
     req.session.email     = agent.email;
     req.session.role      = agent.role;
     // Back to the page they were on their way to, if there was one.
-    const next = req.session.returnTo;
-    delete req.session.returnTo;
     res.redirect(next || '/');
   } catch (err) {
     console.error(err);
@@ -94,7 +104,7 @@ router.post('/admin/agents/:id/reset-password', requireAuth, requireAdmin, async
 // ── HTML Templates ────────────────────────────────────────────────────────────
 
 function loginPage(error) {
-  const msg = error === 'invalid' ? 'Invalid email or password.' : error === 'server' ? 'Server error. Try again.' : '';
+  const msg = error === 'invalid' ? 'Invalid email or password.' : error === 'wait' ? 'Too many tries. Wait 15 minutes, then try again.' : error === 'server' ? 'Server error. Try again.' : '';
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Sign In — Columbia Basin Insurance</title>
 <style>
