@@ -177,7 +177,7 @@ body:not(.signing-page) .nav-agent{color:rgba(255,255,255,.76)!important;backgro
   body:not(.signing-page) .nav-logo{height:40px!important;max-width:58px;object-fit:contain;border-radius:7px}
   body:not(.signing-page) .nav-brand{font-size:14px!important;line-height:1.2}
   body:not(.signing-page) .nav-right{display:contents}
-  body:not(.signing-page) .nav-pills{order:2;width:100%;margin:0!important;padding:4px!important;display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px!important}
+  body:not(.signing-page) .nav-pills{order:2;width:100%;margin:0!important;padding:4px!important;display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px!important}
   body:not(.signing-page) .nav-pills a{min-width:0;padding:10px 2px!important;font-size:11px!important;white-space:nowrap;line-height:1.2}
   body:not(.signing-page) .nav-agent{order:3;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   body:not(.signing-page) #admin-link{order:4}
@@ -260,3 +260,13 @@ body:not(.signing-page) .nav-agent{color:rgba(255,255,255,.76)!important;backgro
   #f-esign .es-scroll{padding:14px!important;gap:18px;overflow:auto;overscroll-behavior:contain}
   #f-esign .es-page-wrap{max-width:100%}
 }
+
+/* Six destinations in the hub menu: keep each on one line, and give up the
+   signed-in name before letting them wrap. */
+@media(min-width:1061px){
+  body:not(.signing-page) .nav-right{gap:8px}
+  body:not(.signing-page) .nav-pills{margin-right:0!important;gap:2px!important}
+  body:not(.signing-page) .nav-pills a{padding:8px 11px!important}
+  body:not(.signing-page) :is(.nav-pills a,.nav-link,.nav-agent,.nav-brand){white-space:nowrap}
+}
+@media(min-width:761px) and (max-width:1240px){body:not(.signing-page) .nav-agent{display:none}}

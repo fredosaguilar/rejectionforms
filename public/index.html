@@ -166,7 +166,7 @@ textarea{resize:vertical;min-height:60px;line-height:1.5}
     <img src="/logo.jpg" alt="Columbia Basin Insurance" class="nav-logo">
     <div>
       <div class="nav-brand">Columbia Basin Insurance</div>
-      <div class="nav-brand-sub">E&O Forms Portal</div>
+      <div class="nav-brand-sub">Agency Hub</div>
     </div>
   </div>
   <div class="nav-right">
@@ -176,6 +176,7 @@ textarea{resize:vertical;min-height:60px;line-height:1.5}
       <a href="/esign" id="nav-esign" style="padding:5px 14px;border-radius:4px;font-size:12px;color:rgba(255,255,255,.7);text-decoration:none">E-Signature</a>
       <a href="/payments" id="nav-pay" style="padding:5px 14px;border-radius:4px;font-size:12px;color:rgba(255,255,255,.7);text-decoration:none">Payments</a>
       <a href="/transcripts" id="nav-transcripts" style="padding:5px 14px;border-radius:4px;font-size:12px;color:rgba(255,255,255,.7);text-decoration:none">Call Transcripts</a>
+      <a href="/carrier-connect" id="nav-carrier" style="display:none;padding:5px 14px;border-radius:4px;font-size:12px;color:rgba(255,255,255,.7);text-decoration:none">Carrier Connect</a>
     </div>
     <span class="nav-agent" id="nav-agent"></span>
     <a href="/admin/agents" class="nav-link" id="admin-link" style="display:none">Agents</a>
@@ -1530,7 +1531,7 @@ async function deleteSubmission(e){
 }
 fetch('/api/me').then(r=>r.json()).then(d=>{
   document.getElementById('nav-agent').textContent=d.agentName||'';
-  if(d.role==='admin'){const al=document.getElementById('admin-link');if(al)al.style.display='';}
+  if(d.role==='admin'){const al=document.getElementById('admin-link');if(al)al.style.display='';const cc=document.getElementById('nav-carrier');if(cc)cc.style.display='';}
   const aa=document.getElementById('global-agent-name');if(aa&&!aa.value)aa.value=d.agentName||'';
 }).catch(()=>{});
 loadHistory();
