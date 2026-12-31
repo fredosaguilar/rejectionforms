@@ -34,6 +34,14 @@ router.post('/login', async (req, res) => {
 
 // POST /logout
 router.post('/logout', (req, res) => {
+  // The transcripts service holds its own sign-in; it clears that and comes back.
+  const transcripts = (process.env.TRANSCRIPTS_BASE_URL || 'https://cbitranscripts.up.railway.app').replace(/\/$/, '');
+  const next = req.session.openedTranscripts ? `${transcripts}/logout` : '/login';
+  req.session.destroy(() => res.redirect(next));
+});
+
+// GET /logout — where the transcripts service sends someone who signed out there
+router.get('/logout', (req, res) => {
   req.session.destroy(() => res.redirect('/login'));
 });
 

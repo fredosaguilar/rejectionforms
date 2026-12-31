@@ -89,7 +89,7 @@ app.post('/api/sso/transcripts/exchange', async (req, res) => {
       `UPDATE portal_sso_codes
           SET used_at = NOW()
         WHERE code_hash = $1 AND used_at IS NULL AND expires_at > NOW()
-        RETURNING agent_id, agent_name, email, role`, [hash]);
+        RETURNING agent_id, agent_name, email, role, home`, [hash]);
     if (!rows[0]) return res.status(401).json({ error: 'Invalid or expired login code' });
     res.json({ success: true, user: rows[0] });
   } catch (e) {
@@ -98,22 +98,29 @@ app.post('/api/sso/transcripts/exchange', async (req, res) => {
   }
 });
 
-app.get('/transcripts', requireAuth, async (req, res) => {
+/* Call Transcripts and Carrier Connect are pages of the transcripts service. It
+   shows the same menu, and needs to know which of this app's addresses to link
+   back to, because the sign-in belongs to the address it was made on. */
+const openTranscripts = (destination) => async (req, res) => {
   try {
     const code = crypto.randomBytes(32).toString('base64url');
     const hash = crypto.createHash('sha256').update(code).digest('hex');
     await db.query('DELETE FROM portal_sso_codes WHERE expires_at < NOW() OR used_at IS NOT NULL');
     await db.query(
-      `INSERT INTO portal_sso_codes (code_hash, agent_id, agent_name, email, role, expires_at)
-       VALUES ($1,$2,$3,$4,$5,NOW() + INTERVAL '60 seconds')`,
-      [hash, req.session.agentId, req.session.agentName, req.session.email, req.session.role || 'agent']);
+      `INSERT INTO portal_sso_codes (code_hash, agent_id, agent_name, email, role, home, expires_at)
+       VALUES ($1,$2,$3,$4,$5,$6,NOW() + INTERVAL '60 seconds')`,
+      [hash, req.session.agentId, req.session.agentName, req.session.email, req.session.role || 'agent',
+       `https://${req.hostname}`]);
+    req.session.openedTranscripts = true;
     const target = (process.env.TRANSCRIPTS_BASE_URL || 'https://cbitranscripts.up.railway.app').replace(/\/$/, '');
-    res.redirect(`${target}/sso?code=${encodeURIComponent(code)}`);
+    res.redirect(`${target}/sso?code=${encodeURIComponent(code)}${destination ? `&destination=${destination}` : ''}`);
   } catch (e) {
     console.error('transcript SSO start:', e);
-    res.status(500).send('Could not open Call Transcripts. Please try again.');
+    res.status(500).send('Could not open this page. Please try again.');
   }
-});
+};
+app.get('/transcripts', requireAuth, openTranscripts(''));
+app.get('/carrier-connect', requireAuth, openTranscripts('carrier'));
 
 // The portal pages are matched before express.static, and static is told not to
 // serve index.html on its own. Otherwise static answers '/' first and the page
@@ -373,6 +380,7 @@ app.listen(PORT, async () => {
         used_at TIMESTAMPTZ,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+      ALTER TABLE portal_sso_codes ADD COLUMN IF NOT EXISTS home TEXT;
       CREATE INDEX IF NOT EXISTS idx_portal_sso_expiry ON portal_sso_codes(expires_at);
     `);
     boot.migrations = 'ok';
