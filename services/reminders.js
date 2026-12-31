@@ -228,6 +228,23 @@ async function nudgeAgentsOnce({ force = false } = {}) {
   return { considered: envs.length, sent, warned };
 }
 
+/* Every pass leaves a row, including the quiet ones: "it ran and there was
+   nothing to do" and "it never ran" look identical from outside otherwise.
+   Pruned here rather than on a schedule, so the table cannot grow unwatched. */
+async function recordRun(job, r) {
+  try {
+    await db.query(
+      `INSERT INTO job_runs (job, considered, sent, warned, skipped, error)
+       VALUES ($1,$2,$3,$4,$5,$6)`,
+      [job, r.considered || 0, r.sent || 0, r.warned || 0, r.skipped || null, r.error || null]);
+    await db.query(
+      `DELETE FROM job_runs WHERE job = $1 AND id NOT IN (
+         SELECT id FROM job_runs WHERE job = $1 ORDER BY ran_at DESC LIMIT 500)`, [job]);
+  } catch (e) {
+    console.error('job log:', e.message);
+  }
+}
+
 async function logNudge(env, stage, days, to) {
   try {
     await db.query(
@@ -241,6 +258,7 @@ async function logNudge(env, stage, days, to) {
 }
 
 let timer = null;
+let startedAt = null;
 
 /* Checks hourly and sends in the configured hour, so the cadence survives a
    restart without needing to remember when it last woke up. */
@@ -252,9 +270,16 @@ function start() {
   if (timer) return timer;
 
   const tick = () => {
-    runOnce().catch((e) => console.error('reminders:', e.message));
-    nudgeAgentsOnce().catch((e) => console.error('agent nudges:', e.message));
+    runOnce()
+      .then((r) => recordRun('signer_reminders', r || {}))
+      .catch((e) => { console.error('reminders:', e.message);
+                      return recordRun('signer_reminders', { error: e.message }); });
+    nudgeAgentsOnce()
+      .then((r) => recordRun('agent_nudges', r || {}))
+      .catch((e) => { console.error('agent nudges:', e.message);
+                      return recordRun('agent_nudges', { error: e.message }); });
   };
+  startedAt = new Date();
   timer = setInterval(tick, 60 * 60 * 1000);
   if (timer.unref) timer.unref();
   setTimeout(tick, 30 * 1000).unref?.();   // once shortly after boot, not during it
@@ -268,4 +293,6 @@ function start() {
 function stop() { if (timer) { clearInterval(timer); timer = null; } }
 
 module.exports = { start, stop, runOnce, dueEnvelopes, localHour, MAX, HOUR, TZ, localWeekday, isBusinessDay,
-  nudgeAgentsOnce, dueAgentNudges, NUDGE_HOURS, NUDGE_AFTER, WARN_AT, WARN_EVERY };
+  nudgeAgentsOnce, dueAgentNudges, NUDGE_HOURS, NUDGE_AFTER, WARN_AT, WARN_EVERY,
+  recordRun, nudgesEnabled: () => process.env.REMINDERS !== 'off' && process.env.AGENT_NUDGES !== 'off',
+  startedAt: () => startedAt };
