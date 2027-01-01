@@ -22,6 +22,7 @@ class CarrierRequest(BaseModel):
     action: Literal["search", "lookup", "validate", "start"]
     query: str = Field(default="", max_length=120)
     customerId: str = Field(default="", max_length=18)
+    customerName: str = Field(default="", max_length=160)   # only to label the person's own recent calls
     policyKey: str = Field(default="", max_length=32)
     department: str = Field(default="", max_length=32)
     confirmed: bool = False
@@ -289,8 +290,9 @@ def _check_request(request,identity,limit=LIMIT):
         if len(q)>=limit: raise HTTPException(429,"Too many requests; wait a moment")
         q.append(now)
 
-def register_portal(app, templates, get_db, get_signed_in_user, search, policies, transfer_number, carrier_lines):
-    """Registered separately from all transcript jobs; no database or CRM writes."""
+def register_portal(app, templates, get_db, get_signed_in_user, search, policies, transfer_number, carrier_lines, recent=None):
+    """Registered separately from all transcript jobs. Writes nothing to the CRM,
+    and to the database only each person's own recent calls."""
     def enabled():
         return os.getenv("CBI_CARRIER_PORTAL_ENABLED", "false").lower() == "true"
     def require_enabled():
@@ -305,7 +307,12 @@ def register_portal(app, templates, get_db, get_signed_in_user, search, policies
             return RedirectResponse("/",status_code=303)
         require_enabled()
         scope,_=_policy_scope()
-        response=HTMLResponse(templates.env.get_template("carrier_connect.html").render(request=request,scope=scope,departments=DEPARTMENTS,is_admin=getattr(request.state,"portal_role","")=="admin",live=bool(_live_config()),problems=_live_settings()[1] if getattr(request.state,"portal_role","")=="admin" else [],transfer=us_number(transfer_number(db,user.username))))
+        recents=[]
+        try:
+            if recent: recents=recent.recall(db,user.username)
+        except Exception:
+            db.rollback(); _log.exception("Could not read recent carrier calls")
+        response=HTMLResponse(templates.env.get_template("carrier_connect.html").render(request=request,scope=scope,departments=DEPARTMENTS,recents=recents,is_admin=getattr(request.state,"portal_role","")=="admin",live=bool(_live_config()),problems=_live_settings()[1] if getattr(request.state,"portal_role","")=="admin" else [],transfer=us_number(transfer_number(db,user.username))))
         response.headers["Cache-Control"]="no-store"
         return response
 
@@ -325,4 +332,11 @@ def register_portal(app, templates, get_db, get_signed_in_user, search, policies
         except HTTPException: raise
         except Exception:
             raise HTTPException(502,"AgencyZoom lookup unavailable") from None
+        if recent and payload.action=="start":
+            # The call is already on its way, so nothing here may look like a failure.
+            try:
+                recent.remember(db,admin.username,customer_id=payload.customerId,customer_name=" ".join(payload.customerName.split()) or "Customer",
+                                policy_key=payload.policyKey,carrier=data["policy"]["carrier"],line=data["policy"]["line"],department=payload.department)
+            except Exception:
+                db.rollback(); _log.exception("Could not save a recent carrier call")
         return JSONResponse(data,headers={"Cache-Control":"no-store"})
