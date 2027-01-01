@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Carrier Connect — Columbia Basin Insurance{% endblock %}
 {% block extra_css %}
+<link rel="manifest" href="/carrier-connect.webmanifest">
+<meta name="theme-color" content="#003a36">
 <style>
 .cc-page{max-width:760px;margin:auto;padding:12px 0 40px;color:#123f42}
 .cc-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 16px;margin-bottom:18px}
@@ -38,13 +40,29 @@
 .cc-page .cc-go:disabled{opacity:.5;cursor:not-allowed}
 .cc-status{margin:0;padding:12px 16px;border-radius:9px;background:#eaf1f6;color:#21445d}
 .cc-status.bad{background:#fbeeea;color:#7a2a17}.cc-status:empty{display:none}
+.cc-recent{margin-top:18px}.cc-recent h3{font-size:.88rem;font-weight:600;color:#5b6965;margin:0}
+.cc-links a,.cc-links button{margin-right:14px}
+.cc-page .cc-link{background:none;border:0;padding:0;color:#123f42;text-decoration:underline;font-weight:400}
+.cc-page .cc-link:hover{background:none}
+.cc-in-app{display:none}
+@media(display-mode:standalone){
+  /* The installed app: a small window without the portal's menu. */
+  .navbar{display:none}.cc-in-app{display:inline}.cc-page .cc-in-browser{display:none}
+  .container{padding:14px}.cc-page{padding:0 0 16px}
+  .cc-heading{margin-bottom:12px}.cc-heading h1{font-size:1.25rem}
+  .cc-card{padding:16px}.cc-done{padding:10px 12px 10px 16px}
+}
 @media(max-width:600px){.cc-card{padding:18px 16px}.cc-done{padding-left:16px}.cc-tiles{grid-template-columns:1fr 1fr}}
 </style>
 {% endblock %}
 {% block content %}
 <main class="cc-page">
   <div class="cc-heading"><h1>Carrier Connect</h1>
-    <span>{% if is_admin %}<a href="/admin/carriers" style="margin-right:12px">Manage carriers</a>{% endif %}<span class="cc-badge">{% if live %}Live calling on{% else %}Read-only pilot · No live calls{% endif %}</span></span></div>
+    <span class="cc-links"><button type="button" id="install" class="cc-link cc-in-browser">Get the desktop app</button>{% if is_admin %}<a href="/admin/carriers" class="cc-in-browser">Manage carriers</a>{% endif %}<a href="/" target="_blank" rel="noopener" class="cc-in-app">Open portal</a><span class="cc-badge">{% if live %}Live calling on{% else %}Read-only pilot · No live calls{% endif %}</span></span></div>
+  <div class="cc-notice" id="install-help" hidden><strong>Install Carrier Connect on this computer</strong>
+    <p style="margin:8px 0 0"><b>Chrome:</b> three dots at the top right, then Cast, save, and share, then Install page as app.</p>
+    <p style="margin:6px 0 0"><b>Edge:</b> three dots, then Apps, then Install this site as an app.</p>
+    <p style="margin:6px 0 0">Already installed? Look for the green C in your Start menu, Dock or taskbar.</p></div>
   {% if problems %}<div class="cc-notice"><strong>Live calls are off.</strong> Only admins see this. Fix these in Railway on the Transcripts service, then deploy:<ul style="margin:8px 0 0">{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul></div>{% endif %}
   {% if scope != 'all' %}<div class="cc-notice">Approved customer pilot. Full-directory search is not enabled.</div>{% endif %}
   {% if live and not transfer %}<div class="cc-notice">No transfer number is saved for you, so you cannot place calls yet. Ask an admin to add it under Call Transcripts, Overview.</div>{% endif %}
@@ -54,6 +72,8 @@
     <form id="cc-search"><input id="query" type="search" maxlength="120" autocomplete="off" spellcheck="false" autofocus placeholder="Name, business, phone, email or policy number"></form>
     <p id="count" class="cc-muted" role="status" aria-live="polite">Results appear as you type.</p>
     <div id="results" class="cc-results"></div>
+    {% if recents %}<div id="recent" class="cc-recent"><h3>Recent calls</h3>
+      {% for r in recents %}<button type="button" class="cc-pick" data-customer="{{ r.customerId }}" data-name="{{ r.name }}" data-policy="{{ r.policyKey }}" data-dept="{{ r.department }}"><span><b>{{ r.name }}</b><small>{{ r.carrier }} · {{ r.line }} · {{ departments.get(r.department, r.department) }}</small></span></button>{% endfor %}</div>{% endif %}
   </section>
 
   <div class="cc-done" id="done-department" hidden><div><b></b></div><button type="button" class="cc-change" aria-label="Change department">Change</button></div>
@@ -82,11 +102,17 @@ const make=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.classNa
 function message(text,bad){el("status").textContent=text||"";el("status").classList.toggle("bad",!!bad);}
 async function api(payload,signal){
   const limits=[AbortSignal.timeout(60000)];if(signal)limits.push(signal);
-  const r=await fetch("/api/carrier-connect/dashboard",{method:"POST",credentials:"same-origin",redirect:"error",cache:"no-store",headers:{"Content-Type":"application/json","X-CBI-Carrier-Request":"1"},body:JSON.stringify(payload),signal:limits.length>1&&AbortSignal.any?AbortSignal.any(limits):limits[0]});
+  const r=await fetch("/api/carrier-connect/dashboard",{method:"POST",credentials:"same-origin",redirect:"error",cache:"no-store",headers:{"Accept":"application/json","Content-Type":"application/json","X-CBI-Carrier-Request":"1"},body:JSON.stringify(payload),signal:limits.length>1&&AbortSignal.any?AbortSignal.any(limits):limits[0]});
   let d;try{d=await r.json()}catch{throw Error("Unable to read the response. Refresh the page and try again.")}
-  if(r.status===401)throw Error("You are signed out. Refresh the page to sign in again.");
+  if(r.status===401){signedOut();throw Error("You are signed out.");}
   if(!r.ok||d.ok!==true)throw Error(typeof d.detail==="string"?d.detail:"Request failed.");
   return d;
+}
+
+function signedOut(){
+  if(el("sign-in"))return;
+  const b=make("button","","Sign in again");b.type="button";b.id="sign-in";b.style.marginTop="12px";b.onclick=()=>location.reload();
+  el("status").after(b);
 }
 
 // One step is open at a time; finished ones shrink to a line.
@@ -137,6 +163,7 @@ function sync(){
 let timer=0,current=null,wanted="";
 function search(now){
   const q=el("query").value.trim().replace(/\s+/g," ");
+  if(el("recent"))el("recent").hidden=!!q;
   // Same text: nothing to do, unless Enter is pressed before the search has gone out or after it failed.
   if(q===wanted&&(!now||(!timer&&(current||el("results").childElementCount))))return;
   clearTimeout(timer);timer=0;wanted=q;
@@ -195,6 +222,19 @@ function notListed(carrier,after){
   after.after(why);
 }
 
+// A recent call again: the policy is read fresh, since it may have lapsed or moved.
+document.querySelectorAll("#recent .cc-pick").forEach(b=>b.onclick=async()=>{
+  if(busy)return;busy=true;b.disabled=true;message("Checking the policy…");
+  try{
+    const c={id:b.dataset.customer,name:b.dataset.name},d=await api({action:"lookup",customerId:c.id});
+    const p=(d.policies||[]).find(p=>p.key===b.dataset.policy);
+    if(!p)throw Error("That policy is no longer active for "+c.name+". Search for the customer to see their current policies.");
+    if(live&&!p.callable)throw Error(p.carrier+" is no longer on your carrier list. Ask an admin to add it.");
+    customer=c;policy=p;department=b.dataset.dept;busy=false;go("call");
+  }catch(e){message(e.name==="TimeoutError"?"AgencyZoom is taking too long. Try again.":e.message,true);}
+  finally{busy=false;b.disabled=false;sync();}
+});
+
 // Step 2
 page.querySelectorAll("[data-department]").forEach(b=>b.onclick=()=>{department=b.dataset.department;go("call");});
 // Step 3
@@ -203,7 +243,7 @@ el("other-state").onchange=()=>setState(el("other-state").value);
 async function send(action,working,done){
   if(busy||step!=="call"||Date.now()<readyAt||(policy.requiresPolicyState&&!state))return;
   busy=true;sync();message(working);
-  try{done(await api({action,customerId:customer.id,policyKey:policy.key,department,policyState:policy.requiresPolicyState?state:"",confirmed:true}));}
+  try{done(await api({action,customerId:customer.id,customerName:String(customer.name).slice(0,160),policyKey:policy.key,department,policyState:policy.requiresPolicyState?state:"",confirmed:true}));}
   catch(e){message(action==="start"&&["TimeoutError","TypeError"].includes(e.name)?"Call result unclear. Check Retell Call History before trying again.":e.message||"Request unavailable",true);}
   finally{busy=false;sync();}
 }
@@ -218,7 +258,31 @@ if(el("start-call"))el("start-call").onclick=()=>send("start","Calling "+policy.
 });
 el("done-policy").querySelector("button").onclick=()=>go("policy");
 el("done-department").querySelector("button").onclick=()=>go("department");
-el("again").onclick=()=>{customer=policy=null;el("query").value="";search(false);go("policy");};
+el("again").onclick=()=>{
+  // A fresh page also lists the call just placed under Recent calls.
+  history.replaceState({cc:"policy",q:""},"");location.reload();
+};
+
+// The installed app.
+const app=matchMedia("(display-mode: standalone)").matches;
+let offer=null;
+addEventListener("beforeinstallprompt",e=>{e.preventDefault();offer=e;});
+el("install").onclick=async()=>{
+  if(!offer){el("install-help").hidden=!el("install-help").hidden;return;}
+  const o=offer;offer=null;o.prompt();await o.userChoice;
+};
+if(app){
+  // Starts small enough to sit beside AgencyZoom. After that the size is theirs.
+  try{if(!localStorage.getItem("cc-sized")){localStorage.setItem("cc-sized","1");resizeTo(480,Math.min(820,screen.availHeight));}}catch(e){}
+  // Coming back to the window means the next call: ready to type, over whatever was there.
+  const opened=Date.now();
+  addEventListener("focus",()=>{
+    if(busy||step!=="policy")return;
+    // Left open for a while, the sign-in has run out. Renew it before it is needed.
+    if(Date.now()-opened>45*60000&&!el("query").value&&navigator.onLine)return location.reload();
+    if(document.activeElement===document.body||document.activeElement===el("query")){el("query").focus();el("query").select();}
+  });
+}
 if(history.state&&history.state.cc)restore(history.state);else if(el("query").value)search(true);
 })();
 </script>

@@ -4533,9 +4533,10 @@ def save_carrier(line_id: str, request: Request, name: str = Form(""), phone: st
 
 # Carrier Connect: opt-in routes only; no changes to transcript jobs or data.
 if _env_flag("CBI_CARRIER_PORTAL_ENABLED", "false"):
+    import carrier_recent
     from carrier_connect_portal import register_portal
     from zoom_agency_utils import list_agency_zoom_policies
     # Agents use Carrier Connect too, so any signed-in user will do.
     register_portal(app, templates, get_db, get_logged_in_admin,
                     search_agency_zoom_customers_with_policies, list_agency_zoom_policies,
-                    carrier_transfer_number, callable_carriers)
+                    carrier_transfer_number, callable_carriers, carrier_recent)

@@ -63,6 +63,20 @@ class CarrierLine(Base):
     updated_at = Column(TIMESTAMP, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+class CarrierRecent(Base):
+    """A carrier call someone placed, kept for a while so they can repeat it."""
+    __tablename__ = "carrier_recents"
+
+    username = Column(String, primary_key=True)
+    customer_id = Column(String, primary_key=True)
+    policy_key = Column(String, primary_key=True)
+    department = Column(String, primary_key=True)
+    customer_name = Column(String, nullable=False)
+    carrier = Column(String, nullable=False)
+    line = Column(String, nullable=False)
+    called_at = Column(TIMESTAMP, nullable=False)
+
+
 class CallListView(Base):
     """How each person last left the call list, so it opens that way again."""
     __tablename__ = "call_list_views"
